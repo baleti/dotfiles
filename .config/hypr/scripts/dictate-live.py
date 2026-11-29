@@ -98,10 +98,17 @@ threading.Thread(target=stopper, daemon=True).start()
 ct = threading.Thread(target=connect, daemon=True); ct.start()
 
 pend = b""
+# A suspended Bluetooth mic delivers ~1.2s of digital silence while the headset
+# switches profile; speech in that window is lost. Tell the user when audio is
+# really flowing (first non-zero sample) instead of when parecord merely started.
+awake = False
 with open(rawfile, "wb") as raw:
     while True:
         d = rec.stdout.read(4000)
         if not d: break
+        if not awake and any(d):
+            awake = True
+            subprocess.Popen(["notify-send", "-t", "2000", "-r", "9171", "Dictate", "Mic live - speak now"])
         raw.write(d); raw.flush()
         pend += d
         if len(pend) >= SEND and state["ready"] and not state["failed"]:

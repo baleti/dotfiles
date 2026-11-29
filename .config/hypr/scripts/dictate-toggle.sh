@@ -89,5 +89,5 @@ else
     ( "$(dirname "$0")/dictate-live.py" "$LIVE_HOST" "$LIVE_PORT" "$MODEL" "$RAWFILE" \
         >"$OUTFILE" 2>"$STATE_DIR/live.err"; echo $? >"$RCFILE" ) &
     echo $! > "$PIDFILE"
-    notify-send -t 3000 "Dictate" "Recording… SUPER+CTRL+t to stop"
+    notify-send -t 3000 -r 9171 "Dictate" "Starting mic… wait for 'Mic live'"
 fi
