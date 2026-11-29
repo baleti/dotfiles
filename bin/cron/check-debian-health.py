@@ -150,7 +150,7 @@ def send(subject, body):
 
 TRIAGE_PROMPT = """You are triaging an automated Debian server security/health check for a small personal fleet
 (host1, host2 = Debian 13 workstations/servers; mailserver = OVH VPS running a production mail server, where
-downtime matters; ai1 = GPU VM on host1). unattended-upgrades is enabled on all of them with origins Debian +
+downtime matters; the old ai1 VM was retired, its services are now containers on host1). unattended-upgrades is enabled on all of them with origins Debian +
 Debian-Security (so normal security updates install by themselves within a day; things it does NOT handle:
 third-party repos, kept-back packages, stuck installs, reboots when Automatic-Reboot is off). Staleness findings
 are already age-filtered by the script.
