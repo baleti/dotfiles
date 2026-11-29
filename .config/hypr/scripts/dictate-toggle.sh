@@ -33,6 +33,10 @@
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/dictate"
 PIDFILE="$STATE_DIR/record.pid"
 RAWFILE="$STATE_DIR/record.raw"
+OUTFILE="$STATE_DIR/live.out"
+RCFILE="$STATE_DIR/live.rc"
+LIVE_HOST="10.176.54.16"   # ai1 /stt/live, direct (host3 reaches it; the proxy has no live route)
+LIVE_PORT="8100"
 HOST="10.10.0.2"
 PORT="8792"
 MODEL="whisper-medium-gpu"
@@ -41,29 +45,36 @@ mkdir -p "$STATE_DIR"
 
 if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     # ---- stop + transcribe ----
+    # dictate-live.py has been streaming 0.25s chunks to /stt/live while
+    # recording (same protocol as the phone), so most of the text is already
+    # transcribed; stopping only waits for the last chunk's final text.
     pid=$(cat "$PIDFILE")
     rm -f "$PIDFILE"
-    kill -INT "$pid" 2>/dev/null
-    # parecord needs a moment to flush the file after SIGINT -- wait for
-    # the process to actually exit rather than a fixed sleep.
+    pkill -TERM -P "$pid" -f dictate-live.py 2>/dev/null
+    notify-send -t 4000 "Dictate" "Transcribing…"
     i=0
-    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 50 ]; do
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 400 ]; do
         sleep 0.1
         i=$((i + 1))
     done
 
-    notify-send -t 4000 "Dictate" "Transcribing…"
-
-    resp=$(curl -s -m 30 -X POST \
-        -H "X-Peer-Agent: 1" -H "Content-Type: application/octet-stream" \
-        --data-binary @"$RAWFILE" \
-        "http://$HOST:$PORT/stt/transcribe?model=$MODEL")
-    rm -f "$RAWFILE"
-
-    text=$(printf '%s' "$resp" | jq -r '.text // empty' 2>/dev/null)
+    text=""
+    if [ "$(cat "$RCFILE" 2>/dev/null)" = "0" ]; then
+        text=$(cat "$OUTFILE")
+    fi
+    if [ -z "$text" ] && [ -s "$RAWFILE" ]; then
+        # Live route failed (or heard nothing): fall back to one-shot upload
+        # of the audio that was kept on disk meanwhile.
+        resp=$(curl -s -m 30 -X POST \
+            -H "X-Peer-Agent: 1" -H "Content-Type: application/octet-stream" \
+            --data-binary @"$RAWFILE" \
+            "http://$HOST:$PORT/stt/transcribe?model=$MODEL")
+        text=$(printf '%s' "$resp" | jq -r '.text // empty' 2>/dev/null)
+    fi
+    rm -f "$RAWFILE" "$OUTFILE" "$RCFILE"
 
     if [ -z "$text" ]; then
-        notify-send -u critical "Dictate" "Transcription failed or heard nothing: $resp"
+        notify-send -u critical "Dictate" "Transcription failed or heard nothing"
         exit 0
     fi
 
@@ -73,15 +84,10 @@ if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     preview=$(printf '%s' "$text" | cut -c1-80)
     notify-send -t 4000 "Dictate" "Inserted: $preview"
 else
-    # ---- start recording ----
-    # --latency-msec=50: parecord's default buffering only flushes to disk
-    # in full ~2s (64000-byte) fragments and silently drops any trailing
-    # partial fragment when killed -- confirmed live 2026-09-20 that a
-    # normal short (1-2s) dictation landed as a genuine 0-byte file this
-    # way. Forcing a much smaller fragment size bounds that dropped tail
-    # to under ~100ms instead.
-    parecord --raw --rate=16000 --channels=1 --format=s16le --latency-msec=50 \
-        --device=@DEFAULT_SOURCE@ "$RAWFILE" &
+    # ---- start recording (live-streamed, audio also kept in $RAWFILE) ----
+    rm -f "$OUTFILE" "$RCFILE"
+    ( "$(dirname "$0")/dictate-live.py" "$LIVE_HOST" "$LIVE_PORT" "$MODEL" "$RAWFILE" \
+        >"$OUTFILE" 2>"$STATE_DIR/live.err"; echo $? >"$RCFILE" ) &
     echo $! > "$PIDFILE"
     notify-send -t 3000 "Dictate" "Recording… SUPER+CTRL+t to stop"
 fi
