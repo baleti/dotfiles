@@ -147,6 +147,7 @@ hl.on("hyprland.start", function()
     -- re-theming above, not a considered final value. Remove this line to
     -- go back to a single static wallpaper.
     hl.exec_cmd("~/.config/hypr/scripts/wallpaper-rotate.sh")
+    hl.exec_cmd("hypridle")
     -- 2026-08-27: replaced by a custom quickshell bar (~/.config/quickshell/),
     -- built from scratch after trying and reverting caelestia-shell. Revert:
     -- uncomment this line, and disable `quickshell.service` if it's running.

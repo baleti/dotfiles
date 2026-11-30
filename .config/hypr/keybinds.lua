@@ -195,6 +195,10 @@ hl.bind("CTRL + ALT + l", function()
     step_workspace(1)
 end, { repeating = true, description = "Next workspace on this monitor" })
 
+-- Lock the screen (hyprlock; password or Nitrokey, see /etc/pam.d/hyprlock).
+-- mod+L is taken, so ctrl+alt+shift+L. hypridle also locks after 10 min idle / before suspend.
+hl.bind("CTRL + ALT + SHIFT + l", hl.dsp.exec_cmd("pidof hyprlock || hyprlock"), { description = "Lock the screen (password or Nitrokey)" })
+
 -- Move the active window along with you to the prev/next workspace on this monitor.
 hl.bind(mainMod .. " + CTRL + SHIFT + h", function()
     local target = step_workspace_id(-1)
