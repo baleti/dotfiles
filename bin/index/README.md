@@ -45,6 +45,13 @@ Everything here is generic code. The private parts are kept outside the repo:
     ~/bin/index/tools/pdf_list.py <out.tsv>                        # PDF list for the page-image job
     systemctl --user status nightly-index
 
+## Opening results (mod+1 lists files as soon as it appears)
+
+The search server computes the answer to the empty query ahead of time (`ready_warmer` in `photos/search_server.py`,
+every 10 s at most while files change, `READY_EVERY`) and hands it to a window's first request at once; the window's later
+live refreshes get a current answer. The desktop picker waits up to 250 ms for it, so its first frame already has the rows.
+The Windows client keeps its own copy on disk (`search-win/README.md`, "Opening results").
+
 ## Live updates (new and changed files show up in about a second)
 
     helper (system unit, root-owned code)  ->  watcher.py (user)  ->  catalog.db + POST /delta  ->  search server overlay

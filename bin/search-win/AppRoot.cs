@@ -203,8 +203,9 @@ namespace SearchApp
                 if (p == 0)
                 {
                     if (fresh) { pages = new Dictionary<int, List<Hit>>(); sel = r.Count > 0 ? 0 : -1; List.Off = 0; fresh = false; ClearSnips(); }
-                    total = r.Count; stats = r.Stats; errors = r.Errors; busy = false;
+                    total = r.Count; stats = r.Stats; errors = r.Errors; busy = false; Cols.SetShown(r.Columns);
                     if (sel >= total) sel = (int)total - 1;
+                    if (Host != null && errors.Count == 0) { var raw = r.Raw; var _ = Task.Run(() => FirstPage.Save(qq, raw)); }
                 }
                 pages[p] = r.Results;
                 anyScore = pages.Values.Any(l => l.Any(h => h.HasScore));
@@ -348,9 +349,20 @@ namespace SearchApp
         public async Task InitialAsync(string initialQuery)
         {
             q = initialQuery ?? ""; Q.SetText(q);
-            try { var j = await Api.Ver(CancellationToken.None); if (j.Theme != null) Th.Apply(j.Theme, false); ver = j.Ver; } catch { }
+            // the kept opening results are on screen at once (before anything is asked of the server), then refreshed in place
+            var kept = Host != null ? FirstPage.Load(q) : null;
+            if (kept != null) ShowKept(q, kept); else Send(q);
+            try { var j = await Api.Ver(CancellationToken.None); if (j.Theme != null) Th.Apply(j.Theme, false); ver = j.Ver; if (verSeen < 0) verSeen = ver; } catch { }
             LoadFacets(); LoadHist();
-            Send(q);
+        }
+        void ShowKept(string query, QueryResult r)
+        {
+            sent = query; fresh = false; busy = false;
+            total = r.Count; stats = r.Stats; errors = r.Errors; Cols.SetShown(r.Columns);
+            pages = new Dictionary<int, List<Hit>> { { 0, r.Results } }; sel = 0; List.Off = 0;
+            anyScore = r.Results.Any(h => h.HasScore);
+            RenderAll(); UpdateStatus();
+            RefreshInPlace();
         }
         async void LoadFacets()
         {

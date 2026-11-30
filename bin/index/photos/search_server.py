@@ -648,7 +648,9 @@ threading.Thread(target=_pages_saver, daemon=True).start()
 filesearch.ATTR_DB = os.path.expanduser(config.CFG["catalog"]["db"])    # //owner, //status ... read entry_attrs
 filesearch.PAGES_FN = lambda p, size, mtime: _pages_cache.get((p, size, mtime)) or None   # //pages: counted PDFs only
 
-_attr_facets = {"stamp": None, "value": []}
+_attr_facets = {"stamp": None, "value": [], "built": 0.0}
+_attr_busy = threading.Lock()
+ATTR_FACETS_EVERY = 600
 def attr_facets():
     """Document attributes stored in the catalog (entry_attrs): [[type, files, [common values]]], most used first.
     Values are listed only for attributes with a few distinct ones (status, project, organisation ...)."""
@@ -660,6 +662,20 @@ def attr_facets():
         return []
     if _attr_facets["stamp"] == st:
         return _attr_facets["value"]
+    if _attr_facets["stamp"] is not None:
+        # the database changes all the time and the summary takes seconds: answer with the last one, refresh behind it
+        if time.time() - _attr_facets["built"] > ATTR_FACETS_EVERY and _attr_busy.acquire(blocking=False):
+            def job():
+                try:
+                    _attr_facets_build(db, st)
+                finally:
+                    _attr_busy.release()
+            threading.Thread(target=job, daemon=True).start()
+        return _attr_facets["value"]
+    return _attr_facets_build(db, st)
+
+def _attr_facets_build(db, st):
+    import sqlite3
     out = []
     try:
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
@@ -671,7 +687,7 @@ def attr_facets():
         con.close()
     except sqlite3.Error:
         out = []
-    _attr_facets["stamp"], _attr_facets["value"] = st, out
+    _attr_facets.update(stamp=st, value=out, built=time.time())
     return out
 
 def _count_pages(path):
@@ -954,14 +970,117 @@ def picker_settings():
 # /dotfiles is the path filter "has a dot component" (`/.`); !/dotfiles leaves such paths out
 DOTFILES_TERMS = {"/dotfiles": "/.", "!/dotfiles": "!/."}
 
+# ---- column verbs: /at /add-type, /rt /remove-type, /ft /filter-type (query-dsl.md "filter-type, add-type, remove-type") ----
+COL_VERBS = {"/at": "at", "/add-type": "at", "/rt": "rt", "/remove-type": "rt", "/ft": "ft", "/filter-type": "ft"}
+_COL_GLUED = re.compile(r"^/(at|add-type|rt|remove-type|ft|filter-type)/(.+)$", re.I)
+BUILTIN_COLS = ["name", "path", "size", "pages", "date"]          # the columns every client shows by default
+
+def take_column_ops(toks):
+    """(tokens without the column verbs, [(op, keys)]). `/at keys` takes the next token as its keys when that token is a plain
+    keys token (not quoted, not negated, not starting with /); a closed verb with no keys token is inert. The glued form
+    /at/keys is the legacy spelling."""
+    kept, ops, i = [], [], 0
+    while i < len(toks):
+        t = toks[i]
+        m = _COL_GLUED.match(t)
+        if m:
+            ops.append((COL_VERBS["/" + m.group(1).lower()], m.group(2))); i += 1; continue
+        if t[:1] == "!" and t[1:].lower() in COL_VERBS:          # negation only means something on a row filter: consumes its keys, changes nothing
+            nxt = toks[i + 1] if i + 1 < len(toks) else ""
+            i += 2 if nxt and nxt[0] not in '"!/' else 1
+            continue
+        op = COL_VERBS.get(t.lower())
+        if op:
+            nxt = toks[i + 1] if i + 1 < len(toks) else ""
+            if nxt and nxt[0] not in '"!/':
+                ops.append((op, nxt)); i += 2
+            else:
+                i += 1                                        # inert: takes nothing
+            continue
+        kept.append(t); i += 1
+    return kept, ops
+
+def column_vocabulary():
+    seen, out = set(), []
+    for n in BUILTIN_COLS + [a[0] for a in attr_facets()]:
+        if n not in seen:
+            seen.add(n); out.append(n)
+    return out
+
+BUILTIN_COL_INFO = {"name": "file name", "path": "folder path", "size": "file size", "pages": "PDF page count", "date": "date modified"}
+
+def column_info():
+    """{column: short description} for the /at /rt /ft completion: built-ins described, attributes with file count and sample values."""
+    info = dict(BUILTIN_COL_INFO)
+    for typ, n, vals in attr_facets():
+        if typ in info:
+            continue
+        info[typ] = f"{n:,} files" + (" · " + ", ".join(vals[:3]) if vals else "")
+    if "owner" in info:
+        info["owner"] = "file owner (NTFS account) or document-system owner · " + info["owner"]
+    return info
+
+def resolve_columns(ops):
+    """Ordered column names: the defaults, then the ops left to right. Keys are a comma list; each is a case-insensitive
+    substring (union). /at appends the matches not yet shown, /rt removes them, /ft keeps only them."""
+    cur = list(BUILTIN_COLS)
+    if not ops:
+        return cur
+    vocab = column_vocabulary()
+    for op, keys in ops:
+        ks = [k.strip().lower() for k in keys.split(",") if k.strip()]
+        if not ks:
+            continue
+        def hit(n): return any(k in n.lower() for k in ks)
+        if op == "at":
+            exact = [n for n in vocab if n.lower() in ks]
+            for n in exact + [n for n in vocab if hit(n) and n not in exact]:
+                if n not in cur:
+                    cur.append(n)
+        elif op == "rt":
+            cur = [n for n in cur if not hit(n)]
+        else:
+            cur = [n for n in cur if hit(n)]
+    return cur
+
+def attach_attrs(results, columns):
+    """results[i]["attrs"] = {column: value} for the document-attribute columns shown, read from the catalog by path."""
+    extra = [c for c in columns if c not in BUILTIN_COLS]
+    if not extra or not results:
+        return
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"file:{filesearch.ATTR_DB}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return
+    try:
+        paths = list({r["remote"] for r in results})
+        want = {c.lower(): c for c in extra}
+        by_path = {}
+        for i in range(0, len(paths), 400):
+            part = paths[i:i + 400]
+            q = ",".join("?" * len(part))
+            for pth, typ, val in con.execute(
+                    f"SELECT e.path, a.type, a.value FROM entries e JOIN entry_attrs a ON a.entry_id=e.id "
+                    f"WHERE e.path IN ({q}) AND a.type IN ({','.join('?' * len(extra))})", part + extra):
+                by_path.setdefault(pth, {}).setdefault(typ, val)
+        for r in results:
+            r["attrs"] = by_path.get(r["remote"], {})
+    except sqlite3.Error:
+        pass
+    finally:
+        con.close()
+
 def view_options(q):
     """(query without the view verbs, effective view options). Verbs apply left to right, so a later one wins;
     /show-backup and /hide-backup set both backup kinds, the specific ones set just one."""
     opts = picker_settings()
     opts["explicit"] = set()                  # the settings a verb in this very query set (never stored)
-    toks = [DOTFILES_TERMS.get(t.lower(), t) for t in filesearch.tokens(q)]
+    toks, opts["col_ops"] = take_column_ops([DOTFILES_TERMS.get(t.lower(), t) for t in filesearch.tokens(q)])
+    if opts["col_ops"]:
+        q = " ".join(toks)
     if not any(t.lower() in VIEW_VERBS for t in toks):
-        return " ".join(toks) if any(t != u for t, u in zip(toks, filesearch.tokens(q))) else q, opts
+        return " ".join(toks) if (opts["col_ops"] or any(t != u for t, u in zip(toks, filesearch.tokens(q)))) else q, opts
     kept = []
     for t in toks:
         v = VIEW_VERBS.get(t.lower())
@@ -1037,6 +1156,135 @@ def delta_token():
 
 DELTA_TOKEN = None
 
+def thumb_fields(r, nothumb, tag):
+    if nothumb:
+        r["thumb"], r["ready"] = "", True
+    elif r["remote"].lower().endswith(IMAGE_EXT) or r["remote"].lower().endswith(".pdf") or r["remote"].lower().endswith(REVIT_EXT):
+        r["thumb"] = thumb_path(r["remote"])
+        r["ready"] = enqueue(r["remote"], tag)
+    else:
+        r["thumb"] = icon_for(r["remote"])
+        r["ready"] = bool(r["thumb"])
+
+def file_reply(q, view, sort, desc, offset, top, explicit, nothumb=False, tag=None, stale=None, keep=True):
+    """The /query answer for a file-name or content search (everything but the photo verbs)."""
+    rest = q[len("//file"):].strip() if q.startswith("//file") else q
+    cv = content_verb(rest)                 # /fts or /chroma, with the name filter written before it
+    # default exclude: comma separated: extensions (`.dat`) or `//mime kind` terms left out of every search, as typed `!//ext .dat`
+    for x in re.split(r"[,\n]+", view.get("default_exclude") or ""):
+        x = " ".join(x.split())
+        if x.lower() == "/dotfiles":
+            if "/." in filesearch.tokens(rest) + (filesearch.tokens(cv[1]) if cv else []):
+                continue                    # the query asks for dotfiles itself: no default hiding
+            x = "/."
+        elif re.fullmatch(r"[\w+-]+|\.[\w+-]+", x) or re.fullmatch(r"//ext \.?[\w+-]+", x):
+            x = "//ext ." + x.split()[-1].lstrip(".")
+        elif not re.fullmatch(r"//mime [\w.+-]+", x):
+            continue
+        if cv:
+            cv = (cv[0], (f"!{x} " + cv[1]).strip(), cv[2], cv[3])
+        else:
+            rest = (f"!{x} " + rest).strip()
+    # always hidden, in every mod+1 search app (they all query this server): Windows' Thumbs.db files,
+    # unless the query itself names them
+    if "thumbs.db" not in (rest + " " + (cv[1] if cv else "")).lower():
+        if cv:
+            cv = (cv[0], ("!//name Thumbs.db " + cv[1]).strip(), cv[2], cv[3])
+        else:
+            rest = ("!//name Thumbs.db " + rest).strip()
+    errors = []
+    skip_ext = set()                         # formats the view settings leave out of content searches
+    for flag, exts in FTS_FORMATS.items():
+        if not view[flag]:
+            skip_ext |= exts
+    if cv:
+        try:
+            if cv[0] == "fts":
+                results, count, err, stats = fts_query(cv[3], sort, desc, offset, top, cv[2], cv[1], explicit or sort != "date", skip_ext, stale)
+            else:
+                results, count, err, stats = chroma_query(cv[3], sort, desc, offset, top, cv[2], cv[1], explicit or sort != "date", skip_ext)
+        except Exception as e:      # a bad query must come back as an error line, not a dropped connection
+            import traceback; traceback.print_exc()
+            results, count, err, stats = [], 0, f"/{cv[0]} failed: {e}", None
+        errors = [err] if err else []
+    else:
+        extras = []
+        for kind in ("restic", "btrfs"):
+            if view[f"show_backup_{kind}"]:
+                t, note = backup_table(kind)
+                if note:
+                    errors.append(note)
+                extras.append(t)
+        if "pages" in sort.split(","):
+            # page counts exist only after the match list is known: take the first PAGES_SORT_CAP matches
+            # (ordered by the other keys), count, sort, then cut the requested window
+            other = ",".join(k for k in sort.split(",") if k != "pages") or "date"
+            allrows, count, stats = NAMES.query(rest, other, desc, 0, PAGES_SORT_CAP, extras=extras, cancel=stale, keep=keep)
+            results = apply_sort(allrows, sort, desc)[offset:offset + top]
+        else:
+            results, count, stats = NAMES.query(rest, sort, desc, offset, top, extras=extras, cancel=stale, keep=keep)
+    for r in results:
+        r.setdefault("score", None)
+        wp = localcfg.to_windows(r["remote"])
+        if wp: r["winpath"] = wp
+        thumb_fields(r, nothumb, tag)
+        # the catalog stores epoch seconds; the picker expects the same ISO text photos use
+        if isinstance(r.get("mtime"), int):
+            r["mtime"] = None if r["mtime"] < 172800 or r["mtime"] in (filesearch.UNKNOWN_MTIME, 123456789) else time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(r["mtime"]))
+    add_pages(results, cache_only=nothumb, stale=stale)
+    columns = resolve_columns(view["col_ops"])
+    attach_attrs(results, columns)
+    return {"count": count, "results": results, "errors": errors, "stats": stats, "columns": columns}
+
+# ---- the opening view (empty query, first page) of the search apps, computed ahead of time --------------------------
+# Opening a picker must show results at once, so the answer is not computed on request: a background thread keeps it up
+# to date as the catalog changes (the same live feed that keeps the name table current), and /query hands it out.
+READY_EVERY = float(os.environ.get("READY_EVERY", "10"))    # recompute at most this often while files keep changing
+READY_VIEWS = 4                                              # distinct (settings, sort, page size) combinations kept
+_ready = collections.OrderedDict()                           # key -> {"args", "ver", "reply"}
+_ready_lock = threading.Lock()
+
+def _ready_build(key, args):
+    ver = NAMES._ver
+    view, sort, desc, top = args
+    reply = file_reply("", dict(view), sort, desc, 0, top, False, keep=False)
+    if not reply["errors"]:                                  # e.g. a backup table still loading: not worth keeping
+        with _ready_lock:
+            _ready[key] = {"args": args, "ver": ver, "reply": reply}
+            while len(_ready) > READY_VIEWS:
+                _ready.popitem(last=False)
+    return reply
+
+def ready_reply(view, sort, desc, top, tag=None):
+    """A window's first request gets the kept answer at once; a later one (its live refresh) a current one."""
+    key = json.dumps([view, sort, desc, top], sort_keys=True, default=str)
+    with _ready_lock:
+        hit = _ready.get(key)
+        if hit:
+            _ready.move_to_end(key)
+    if not hit or (tag and tag[1] > 1 and hit["ver"] != NAMES._ver):
+        return _ready_build(key, (dict(view), sort, desc, top))
+    results = [dict(r) for r in hit["reply"]["results"]]
+    for r in results:
+        thumb_fields(r, False, tag)                          # which thumbnails exist is looked up now
+    return {**hit["reply"], "results": results}
+
+def ready_warmer():
+    try:                                                     # the desktop picker's first request, before anyone asks
+        ready_reply(view_options("")[1], "date", True, 200)
+        attr_facets()
+    except Exception as e:
+        print("opening view failed:", repr(e), file=sys.stderr, flush=True)
+    while True:
+        time.sleep(READY_EVERY)
+        with _ready_lock:
+            todo = [(k, v["args"]) for k, v in _ready.items() if v["ver"] != NAMES._ver]
+        for key, args in todo:
+            try:
+                _ready_build(key, args)
+            except Exception as e:
+                print("opening view refresh failed:", repr(e), file=sys.stderr, flush=True)
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_POST(self):
@@ -1108,75 +1356,13 @@ class H(BaseHTTPRequestHandler):
             if photo_mode and content_verb(q):
                 return self._json(200, {"count": 0, "results": [], "errors": ["/clip and /face search photos; they cannot be combined with /fts or /chroma"], "stats": {}})
             if not photo_mode:
-                rest = q[len("//file"):].strip() if q.startswith("//file") else q
                 sort = qs.get("sort", ["date"])[0]
                 desc = qs.get("desc", ["1"])[0] == "1"
-                offset = int(qs.get("offset", ["0"])[0])
-                cv = content_verb(rest)                 # /fts or /chroma, with the name filter written before it
-                # default exclude: comma separated: extensions (`.dat`) or `//mime kind` terms left out of every search, as typed `!//ext .dat`
-                for x in re.split(r"[,\n]+", view.get("default_exclude") or ""):
-                    x = " ".join(x.split())
-                    if x.lower() == "/dotfiles":
-                        if "/." in filesearch.tokens(rest) + (filesearch.tokens(cv[1]) if cv else []):
-                            continue                    # the query asks for dotfiles itself: no default hiding
-                        x = "/."
-                    elif re.fullmatch(r"[\w+-]+|\.[\w+-]+", x) or re.fullmatch(r"//ext \.?[\w+-]+", x):
-                        x = "//ext ." + x.split()[-1].lstrip(".")
-                    elif not re.fullmatch(r"//mime [\w.+-]+", x):
-                        continue
-                    if cv:
-                        cv = (cv[0], (f"!{x} " + cv[1]).strip(), cv[2], cv[3])
-                    else:
-                        rest = (f"!{x} " + rest).strip()
-                errors = []
-                skip_ext = set()                         # formats the view settings leave out of content searches
-                for flag, exts in FTS_FORMATS.items():
-                    if not view[flag]:
-                        skip_ext |= exts
-                if cv:
-                    try:
-                        if cv[0] == "fts":
-                            results, count, err, stats = fts_query(cv[3], sort, desc, offset, top, cv[2], cv[1], qs.get("explicit", ["0"])[0] == "1" or sort != "date", skip_ext, stale)
-                        else:
-                            results, count, err, stats = chroma_query(cv[3], sort, desc, offset, top, cv[2], cv[1], qs.get("explicit", ["0"])[0] == "1" or sort != "date", skip_ext)
-                    except Exception as e:      # a bad query must come back as an error line, not a dropped connection
-                        import traceback; traceback.print_exc()
-                        results, count, err, stats = [], 0, f"/{cv[0]} failed: {e}", None
-                    errors = [err] if err else []
-                else:
-                    extras = []
-                    for kind in ("restic", "btrfs"):
-                        if view[f"show_backup_{kind}"]:
-                            t, note = backup_table(kind)
-                            if note:
-                                errors.append(note)
-                            extras.append(t)
-                    if "pages" in sort.split(","):
-                        # page counts exist only after the match list is known: take the first PAGES_SORT_CAP matches
-                        # (ordered by the other keys), count, sort, then cut the requested window
-                        other = ",".join(k for k in sort.split(",") if k != "pages") or "date"
-                        allrows, count, stats = NAMES.query(rest, other, desc, 0, PAGES_SORT_CAP, extras=extras, cancel=stale)
-                        results = apply_sort(allrows, sort, desc)[offset:offset + top]
-                    else:
-                        results, count, stats = NAMES.query(rest, sort, desc, offset, top, extras=extras, cancel=stale)
                 nothumb = qs.get("nothumb", ["0"])[0] == "1"      # metadata-only window (the picker's /group): no thumbnails queued
-                for r in results:
-                    r.setdefault("score", None)
-                    wp = localcfg.to_windows(r["remote"])
-                    if wp: r["winpath"] = wp
-                    if nothumb:
-                        r["thumb"], r["ready"] = "", True
-                    elif r["remote"].lower().endswith(IMAGE_EXT) or r["remote"].lower().endswith(".pdf") or r["remote"].lower().endswith(REVIT_EXT):
-                        r["thumb"] = thumb_path(r["remote"])
-                        r["ready"] = enqueue(r["remote"], tag)
-                    else:
-                        r["thumb"] = icon_for(r["remote"])
-                        r["ready"] = bool(r["thumb"])
-                    # the catalog stores epoch seconds; the picker expects the same ISO text photos use
-                    if isinstance(r.get("mtime"), int):
-                        r["mtime"] = None if r["mtime"] < 172800 or r["mtime"] in (filesearch.UNKNOWN_MTIME, 123456789) else time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(r["mtime"]))
-                add_pages(results, cache_only=nothumb, stale=stale)
-                return self._json(200, {"count": count, "results": results, "errors": errors, "stats": stats})
+                explicit = qs.get("explicit", ["0"])[0] == "1"
+                if not q and offset == 0 and not nothumb:         # the opening view of every search app: kept computed
+                    return self._json(200, ready_reply(view, sort, desc, top, tag))
+                return self._json(200, file_reply(q, view, sort, desc, offset, top, explicit, nothumb, tag, stale))
             try:
                 with _q_lock:
                     if not q:
@@ -1284,7 +1470,7 @@ class H(BaseHTTPRequestHandler):
             # values for the //dm and //mime completions
             return self._json(200, {"dates": NAMES.dates, "mimes": list(filesearch.KINDS),
                                     "exts": NAMES.top_exts(),
-                                    "attrs": attr_facets(),
+                                    "attrs": attr_facets(), "columns": column_vocabulary(), "column_info": column_info(),
                                     "tags": [["pages", "PDF page count, e.g. >100 (PDFs whose pages are already counted)"]],
                                     "fts": [fts_name(c) for c in fts_indexes()]})
         if u.path == "/people":
@@ -1371,6 +1557,7 @@ def main():
     # Only the name table is resident. The image/face tables, the text model and the photo metadata load on first use
     # (the first image or face query takes a few seconds) and are dropped again after IDLE_UNLOAD_S without use.
     threading.Thread(target=_idle_unloader, daemon=True).start()
+    threading.Thread(target=ready_warmer, daemon=True).start()
     threading.Thread(target=hq_worker, daemon=True).start()
     for _ in range(8):                      # thumbnails are I/O bound (rclone / FUSE reads), so run several at once
         threading.Thread(target=thumb_worker, daemon=True).start()

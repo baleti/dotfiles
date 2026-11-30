@@ -83,6 +83,9 @@ struct Hit {
     /// path on the Windows PC for files that live there (server-side mapping)
     #[serde(default)]
     winpath: Option<String>,
+    /// document attributes for the columns added with /at (owner, project, status ...), by column name
+    #[serde(default)]
+    attrs: HashMap<String, String>,
 }
 
 /// 1997930 -> "1,997,930"
@@ -244,7 +247,7 @@ fn query_terms(q: &str) -> Vec<String> {
 /// the images picker's verbs, `/verb/via`, and `//tag`. Quoted runs, a `//tag`'s value and
 /// anything else that merely starts with `/` (a path such as /mnt/x) are not commands.
 fn command_spans(q: &str) -> Vec<(usize, usize)> {
-    const VERBS: [&str; 21] = ["fts", "full-text-search", "chroma", "semantic", "clip", "face", "s", "sort", "g", "group",
+    const VERBS: [&str; 27] = ["at", "add-type", "rt", "remove-type", "ft", "filter-type", "fts", "full-text-search", "chroma", "semantic", "clip", "face", "s", "sort", "g", "group",
         "dotfiles", "show-backup", "hide-backup", "show-backup-restic", "hide-backup-restic",
         "show-backup-btrfs", "hide-backup-btrfs", "show-fts-rvt", "hide-fts-rvt", "show-fts-dwg", "hide-fts-dwg"];
     const TAGS: [&str; 7] = ["name", "path", "size", "dm", "mime", "ext", "file"];
@@ -571,10 +574,11 @@ fn clipboard_files(paths: &[PathBuf], cut: bool) {
 /// Column x-positions for a row/header spanning [left, right]: name | path | size | modified | score.
 /// Column x-positions for a row/header spanning [left, right]: name | path | size | modified | score.
 /// `f` holds each column's share of the width (sums to 1), so the columns scale with the window.
-struct Cols { name_x: f32, path_x: f32, path_r: f32, size_r: f32, pages_x: f32, date_x: f32, score_r: f32, right: f32 }
+struct Cols { name_x: f32, path_x: f32, path_r: f32, size_r: f32, pages_x: f32, date_x: f32, score_r: f32, extra_x: f32, right: f32 }
 const MIN_FRAC: f32 = 0.04;
 const DEFAULT_COLS: [f32; 5] = [0.30, 0.40, 0.10, 0.14, 0.06];
-fn cols(left: f32, right: f32, f: &[f32; 5], show_score: bool) -> Cols {
+/// `nx` extra attribute columns (/at) of EXTRA_W each sit at the end of the row.
+fn cols(left: f32, right: f32, f: &[f32; 5], show_score: bool, nx: usize) -> Cols {
     let w = (right - left).max(1.0);
     // size, modified and score hold fixed-width text, so they are exactly as wide as it needs (no gap before the preview pane,
     // no overflow into it in a narrow window); name and path share everything else in the ratio of their fractions
@@ -583,7 +587,7 @@ fn cols(left: f32, right: f32, f: &[f32; 5], show_score: bool) -> Cols {
     if !show_score { wd[4] = 0.0; }        // no score column: its share goes to name and path, the list ends at MODIFIED
     for i in 2..5 { wd[i] = mins[i]; }
     wd[2] += PAGES_W;                        // the #P column sits at the end of the size column's share       // fixed-width text: exactly as wide as it needs, the rest of the width is for name and path
-    let fixed: f32 = wd[2] + wd[3] + wd[4];
+    let fixed: f32 = wd[2] + wd[3] + wd[4] + EXTRA_W * nx as f32;
     let flex = (w - fixed).max(NAME_MIN_W + PATH_MIN_W);
     let share = (wd[0] + wd[1]).max(1.0);
     wd[0] = (flex * wd[0] / share).clamp(NAME_MIN_W, flex - PATH_MIN_W);
@@ -592,12 +596,13 @@ fn cols(left: f32, right: f32, f: &[f32; 5], show_score: bool) -> Cols {
     let x2 = x1 + wd[1];
     let x3 = x2 + wd[2];
     let x4 = x3 + wd[3];
-    Cols { name_x: left, path_x: x1, path_r: x2, size_r: x2, pages_x: x2 + SIZE_MIN_W, date_x: x3, score_r: x4, right }
+    Cols { name_x: left, path_x: x1, path_r: x2, size_r: x2, pages_x: x2 + SIZE_MIN_W, date_x: x3, score_r: x4, extra_x: x4 + if show_score { SCORE_MIN_W } else { 0.0 }, right }
 }
 const SIZE_MIN_W: f32 = 76.0;
 const PAGES_W: f32 = 44.0;
 const DATE_MIN_W: f32 = 116.0;
 const SCORE_MIN_W: f32 = 44.0;
+const EXTRA_W: f32 = 140.0;
 const NAME_MIN_W: f32 = 60.0;
 const PATH_MIN_W: f32 = 60.0;
 
@@ -622,6 +627,9 @@ struct Reply {
     stats: Option<Stats>,
     count: usize,
     results: Vec<Hit>,
+    /// the columns the server resolved from /at /rt /ft (built-in ones first, then document attributes)
+    #[serde(default)]
+    columns: Vec<String>,
     #[serde(default)]
     errors: Vec<String>,
     /// /group by parent folder: the folders' own dates modified (filled in by fetch_meta, not by the server's /query)
@@ -933,6 +941,8 @@ struct App {
     facets: FacetsReply,
     /// column widths as fractions of the row (drag the header boundaries to change)
     col_frac: [f32; 5],
+    /// document-attribute columns added with /at (the server resolves /at /rt /ft; built-in columns are always shown here)
+    extra_cols: Vec<String>,
     /// thumbnail size in px; Ctrl+wheel / pinch changes it; at GRID_ZOOM and above the results show as a grid
     thumb: f32,
     /// height of the results viewport last frame; sets how far PgUp/PgDn move
@@ -986,6 +996,32 @@ fn completions_multi(q: &str, facets: &FacetsReply, history: &[String], multi: O
     (start, cands.into_iter().filter(|(rep, _)| { let r = rep.to_lowercase(); rest.iter().all(|w| r.contains(w.as_str())) }).collect())
 }
 
+/// The columns shown after the column verbs among `words` (the query before the one being completed), left to right
+/// from the defaults: /at appends matches, /rt removes them, /ft keeps only them (substring match per comma key).
+fn shown_columns(words: &[&str], vocab: &[String]) -> Vec<String> {
+    let mut cur: Vec<String> = ["name", "path", "size", "pages", "date"].iter().map(|s| s.to_string()).collect();
+    let mut i = 0;
+    while i < words.len() {
+        let t = words[i].to_lowercase();
+        let op = match t.as_str() { "/at" | "/add-type" => 1, "/rt" | "/remove-type" => 2, "/ft" | "/filter-type" => 3, _ => 0 };
+        if op > 0 {
+            if let Some(k) = words.get(i + 1).filter(|k| !k.starts_with(['/', '"', '!'])) {
+                let keys: Vec<String> = k.to_lowercase().split(',').filter(|x| !x.is_empty()).map(String::from).collect();
+                let hit = |n: &str| keys.iter().any(|k| n.to_lowercase().contains(k.as_str()));
+                match op {
+                    1 => { for n in vocab { if hit(n) && !cur.contains(n) { cur.push(n.clone()); } } }
+                    2 => cur.retain(|n| !hit(n)),
+                    _ => cur.retain(|n| hit(n)),
+                }
+                i += 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    cur
+}
+
 fn completions(q: &str, facets: &FacetsReply, history: &[String]) -> (usize, Vec<(String, String)>) {
     let start = q.rfind(char::is_whitespace).map(|i| i + q[i..].chars().next().unwrap().len_utf8()).unwrap_or(0);
     // a leading "!" negates the term being typed (query-dsl.md "Negation"): complete what follows it
@@ -1026,9 +1062,32 @@ fn completions(q: &str, facets: &FacetsReply, history: &[String]) -> (usize, Vec
         ("ext", "file extension, e.g. .pdf or .csv"),
         ("file", "file-name search mode"),
     ];
+    if matches!(prev.to_lowercase().as_str(), "/at" | "/add-type" | "/rt" | "/remove-type" | "/ft" | "/filter-type") && !frag.starts_with('/') && !frag.starts_with('"') {
+        // keys of /at /rt /ft: a comma list of column names, each matched as a substring
+        let c = frag.rfind(',').map(|i| i + 1).unwrap_or(0);
+        let f = frag[c..].to_lowercase();
+        let have: Vec<String> = frag[..c].split(',').map(|x| x.to_lowercase()).collect();
+        let builtin = ["name", "path", "size", "pages", "date"].map(String::from);
+        let vocab: Vec<String> = if facets.columns.is_empty() { builtin.to_vec() } else { facets.columns.clone() };
+        // /at offers only the types not shown yet (defaults plus earlier column verbs of this query)
+        let shown: Vec<String> = if matches!(prev.to_lowercase().as_str(), "/at" | "/add-type") {
+            let before: Vec<&str> = q[..start].split_whitespace().collect();
+            shown_columns(&before[..before.len().saturating_sub(1)], &vocab)
+        } else { Vec::new() };
+        for n in vocab {
+            if n.to_lowercase().contains(&f) && !have.contains(&n.to_lowercase()) && !shown.contains(&n) { out.push((format!("{}{} ", &frag[..c], n), facets.column_info.get(&n).cloned().unwrap_or_else(|| "column".to_string()))); }
+        }
+        return (start, out);
+    }
     if frag.starts_with('/') && !frag.starts_with("//") && !frag.contains(' ') && !prev.starts_with("//") {
         // a lone "/" lists every verb
-        const VERBS: [(&str, &str); 19] = [
+        const VERBS: [(&str, &str); 25] = [
+            ("/at ", "(/add-type) show more columns: /at owner,project  (owner, project, status ... any document attribute)"),
+            ("/rt ", "(/remove-type) hide columns: /rt pages,size"),
+            ("/ft ", "(/filter-type) show only these columns: /ft name,path,owner"),
+            ("/add-type ", "(/at) show more columns"),
+            ("/remove-type ", "(/rt) hide columns"),
+            ("/filter-type ", "(/ft) show only these columns"),
             ("/fts ", "full-text search over every content index: /fts beta design //mime pdf"),
             ("/chroma ", "files whose text is closest in meaning (semantic): /chroma clash tolerances for BIM"),
             ("/clip ", "photos matching what they show (CLIP text): /clip brick"),
@@ -1384,6 +1443,12 @@ struct FacetsReply {
     exts: Vec<String>,
     #[serde(default)]
     fts: Vec<String>,
+    /// column names /at /rt /ft can name
+    #[serde(default)]
+    columns: Vec<String>,
+    /// one-line description per column (built-ins described, attributes with file count and sample values)
+    #[serde(default)]
+    column_info: HashMap<String, String>,
 }
 
 fn fetch_facets() -> FacetsReply {
@@ -2000,6 +2065,7 @@ impl App {
             people: Vec::new(),
             facets: FacetsReply::default(),
             col_frac: load_cols(),
+            extra_cols: Vec::new(),
             thumb: 16.0, // same as Ctrl+0 (column list)
             results_h: 400.0,
             scroll_pending: false,
@@ -2023,6 +2089,9 @@ impl App {
             std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(400)); let _ = tx.send(Boot::Facets(fetch_facets())); w.request_repaint(); });
         }
         app.send_query();
+        // The server keeps the opening results computed, so they arrive in a few ms: wait for them here and the window's
+        // very first frame already lists them. A slow or absent server only delays the window by this much.
+        if let Ok(first) = app.rx.recv_timeout(Duration::from_millis(250)) { let _ = app.tx.send(first); }
         let ver = app.ver.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));
@@ -2525,7 +2594,7 @@ impl App {
                 Ok(r) => {
                     self.server_total = r.count;
                     if !self.group_active() { self.total = r.count; }
-                    if f.page == 0 { self.stats = r.stats.clone(); if !self.refreshing { self.pages.clear(); } }
+                    if f.page == 0 { self.extra_cols = r.columns.iter().filter(|c| !matches!(c.as_str(), "name" | "path" | "size" | "pages" | "date")).cloned().collect(); self.stats = r.stats.clone(); if !self.refreshing { self.pages.clear(); } }
                     // page counts the metadata window did not have yet (PDFs counted since) join the group totals
                     let mut counted = false;
                     if self.group_active() {
@@ -3314,6 +3383,12 @@ fn short_name(remote: &str) -> String {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // dev hook: IMAGES_TIMING=1 prints how many rows the first frame has and how long after start it is, then quits
+        if std::env::var_os("IMAGES_TIMING").is_some() {
+            self.drain();
+            eprintln!("first frame: {} results, {} rows loaded, {} ms after start", self.total, self.pages.values().map(|p| p.len()).sum::<usize>(), STARTED.get().map_or(0, |t| t.elapsed().as_millis()));
+            std::process::exit(0);
+        }
         // dev hook: IMAGES_SHOT=<png> saves the window once the results have settled, then quits
         if let Ok(path) = std::env::var("IMAGES_SHOT") {
             self.shot_frames += 1;
@@ -3374,6 +3449,8 @@ impl eframe::App for App {
         let grid = self.thumb >= GRID_ZOOM;
         // the score column only exists for photo results
         let show_score = self.pages.values().flatten().any(|h| h.score.is_some());
+        let nx = self.extra_cols.len();
+        let extra_cols = self.extra_cols.clone();
 
         if self.close_now {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -4417,20 +4494,22 @@ impl eframe::App for App {
                         });
                 }
                 if self.popup && !self.cands.is_empty() {
-                    ui.add_space(4.0);
+                    ui.add_space(2.0);
                     egui::Frame::new()
                         .fill(pal.bg)
                         .stroke(Stroke::new(1.0, pal.accent.gamma_multiply(0.6)))
-                        .corner_radius(6.0)
-                        .inner_margin(Margin::symmetric(6, 4))
+                        .corner_radius(5.0)
+                        .inner_margin(Margin::symmetric(5, 2))
                         .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.spacing_mut().interact_size.y = 13.0;      // rows are as tall as their text, no extra line gap
                             // a window of rows that follows the selection, so a long list scrolls instead of being cut off
                             let first = (self.cand_sel + 1).saturating_sub(14);
                             for (i, (rep, label)) in self.cands.iter().enumerate().skip(first).take(14) {
                                 let sel = i == self.cand_sel;
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(rep.trim_end()).monospace().color(if sel { pal.accent } else { pal.text }));
-                                    ui.label(RichText::new(label).color(pal.dim).size(11.0));
+                                    ui.label(RichText::new(rep.trim_end()).monospace().size(11.5).color(if sel { pal.accent } else { pal.text }));
+                                    ui.label(RichText::new(label).color(pal.dim).size(10.5));
                                 });
                             }
                         });
@@ -4540,7 +4619,7 @@ impl eframe::App for App {
                     // same left edge as the rows: thumbnail (6 px margin) + gap
                     let frac = self.col_frac;
                     let left = hr.left() + 6.0 + self.thumb + 12.0;
-                    let c = cols(left, hr.right(), &frac, show_score);
+                    let c = cols(left, hr.right(), &frac, show_score, nx);
                     let hf = egui::FontId::monospace(10.0);
                     let cur_sort = parse_sort(&self.query).1;
                     let mut columns: Vec<(&str, f32, &str)> = vec![
@@ -4551,6 +4630,9 @@ impl eframe::App for App {
                         ("date", c.date_x, "MODIFIED"),
                     ];
                     if show_score { columns.push(("score", c.score_r, "SCORE")); }
+                    for (k, name) in extra_cols.iter().enumerate() {
+                        ui.painter().text(egui::pos2(c.extra_x + k as f32 * EXTRA_W, hr.top() + 2.0), egui::Align2::LEFT_TOP, name.to_uppercase(), hf.clone(), pal.dim);
+                    }
                     let mut header_hint: Option<&str> = None;
                     for (key, x, label) in &columns {
                         let rect = egui::Rect::from_min_max(egui::pos2(*x, hr.top()), egui::pos2(*x + 40.0, hr.bottom()));
@@ -4696,7 +4778,7 @@ impl eframe::App for App {
                                     None => {
                                         let (hr, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), egui::Sense::hover());
                                         if slot < first_full { continue; }   // pinned at the top instead
-                                        let c = cols(hr.left() + 6.0 + thumb + 12.0, hr.right(), &frac, show_score);
+                                        let c = cols(hr.left() + 6.0 + thumb + 12.0, hr.right(), &frac, show_score, nx);
                                         self.group_header(ui, hr, slot, Some((c.path_x, c.size_r, c.pages_x)));
                                         continue;
                                     }
@@ -4738,7 +4820,7 @@ impl eframe::App for App {
                                     ui.painter().rect_filled(thumb_rect, 4.0, pal.border.gamma_multiply(0.5));
                                 }
                             }
-                            let c = cols(thumb_rect.right() + 12.0, rect.right(), &frac, show_score);
+                            let c = cols(thumb_rect.right() + 12.0, rect.right(), &frac, show_score, nx);
                             let y = rect.center().y;
                             let short = short_name(&h.remote);
                             let (dir, base) = split_dir(&short);
@@ -4766,6 +4848,13 @@ impl eframe::App for App {
                             if let (true, Some(s)) = (show_score, h.score) {
                                 painter.text(egui::pos2(c.score_r, y), egui::Align2::LEFT_CENTER, format!("{s:.2}"), egui::FontId::monospace(12.0), pal.accent);
                             }
+                            for (k, name) in extra_cols.iter().enumerate() {
+                                if let Some(v) = h.attrs.get(name) {
+                                    let x = c.extra_x + k as f32 * EXTRA_W;
+                                    let clip = egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(x + EXTRA_W - 6.0, rect.bottom()));
+                                    painter.with_clip_rect(clip).text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, v, egui::FontId::monospace(11.0), dim);
+                                }
+                            }
                             if selected {
                             }
                             let shift = ui.input(|i| i.modifiers.shift);
@@ -4785,7 +4874,7 @@ impl eframe::App for App {
                             if let Some(ny) = next_y { y = y.min(ny - row_h); }
                             let hr = egui::Rect::from_min_size(egui::pos2(list_left, y), egui::vec2(list_w, row_h));
                             ui.painter().rect_filled(hr, 0.0, pal.bg);
-                            let c = cols(hr.left() + 6.0 + thumb + 12.0, hr.right(), &frac, show_score);
+                            let c = cols(hr.left() + 6.0 + thumb + 12.0, hr.right(), &frac, show_score, nx);
                             self.group_header(ui, hr, hs, Some((c.path_x, c.size_r, c.pages_x)));
                         }
                         if self.total == 0 && !self.busy {
@@ -4821,7 +4910,10 @@ impl eframe::App for App {
     }
 }
 
+static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
 fn main() -> eframe::Result {
+    let _ = STARTED.set(Instant::now());
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("images")
@@ -4930,6 +5022,31 @@ mod keymap_tests {
 }
 
 #[cfg(test)]
+mod column_completion_tests {
+    use super::*;
+
+    #[test]
+    fn column_verbs_complete_described_types() {
+        let mut f: FacetsReply = serde_json::from_str("{}").unwrap();
+        f.columns = vec!["name".into(), "owner".into(), "project".into()];
+        f.column_info.insert("project".into(), "1,200 files".into());
+        for verb in ["/at", "/rt", "/ft", "/add-type"] {
+            let (start, c) = completions(&format!("foo {verb} "), &f, &[]);
+            assert_eq!(start, format!("foo {verb} ").len());
+            // /at offers only what is not shown yet (name is a default column); /rt and /ft list everything
+            assert_eq!(c.len(), if verb == "/rt" || verb == "/ft" { 3 } else { 2 }, "{verb}");
+            assert!(c.iter().any(|(r, l)| r == "project " && l == "1,200 files"), "{verb}: {c:?}");
+        }
+        let (_, c) = completions("/at owner /at ", &f, &[]);
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["project "]);
+        let (_, c) = completions("/rt name /at ", &f, &[]);
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["name ", "owner ", "project "]);
+        let (_, c) = completions("/at owner,pro", &f, &[]);
+        assert_eq!(c, vec![("owner,project ".to_string(), "1,200 files".to_string())]);
+    }
+}
+
+#[cfg(test)]
 mod cols_tests {
     use super::*;
 
@@ -4938,7 +5055,7 @@ mod cols_tests {
         for width in [200.0_f32, 300.0, 420.0, 520.0, 700.0, 1000.0] {
             for show_score in [false, true] {
                 for f in [DEFAULT_COLS, [0.10, 0.20, 0.04, 0.04, 0.04], [0.5, 0.1, 0.1, 0.2, 0.1]] {
-                    let c = cols(10.0, 10.0 + width, &f, show_score);
+                    let c = cols(10.0, 10.0 + width, &f, show_score, 0);
                     let end = if show_score { c.score_r + SCORE_MIN_W } else { c.score_r };
                     assert!(c.date_x - c.size_r >= SIZE_MIN_W - 0.01, "size column too narrow at {width}");
                     assert!(c.score_r - c.date_x >= DATE_MIN_W - 0.01, "date column too narrow at {width}");

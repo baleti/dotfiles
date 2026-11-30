@@ -16,16 +16,18 @@ namespace SearchApp
         public string Remote, Path, Mtime, Thumb, WinPath;
         public double Size = -1, Score = double.NaN; public int Pages = -1;
         public bool Ready, Pending, FileOk;
+        public Dictionary<string, string> Attrs;       // document attributes for the extra columns (/at), by column name
         public bool HasSize { get { return Size >= 0; } }
         public bool HasScore { get { return !double.IsNaN(Score); } }
-        public string Key { get { return Remote + "|" + Size + "|" + Mtime + "|" + Thumb + "|" + Score + "|" + Pages; } }
+        public string Key { get { return Remote + "|" + Size + "|" + Mtime + "|" + Thumb + "|" + Score + "|" + Pages + (Attrs == null ? "" : "|" + string.Join(",", Attrs.Values)); } }
     }
 
     public class Stats { public double Size; public string DMin, DMax; public bool Approx; public List<KeyValuePair<string, long>> Kinds = new List<KeyValuePair<string, long>>(); }
 
     public class QueryResult
     {
-        public long Count; public List<Hit> Results = new List<Hit>(); public List<string> Errors = new List<string>(); public Stats Stats; public bool Stale;
+        public long Count; public List<string> Columns; public List<Hit> Results = new List<Hit>(); public List<string> Errors = new List<string>(); public Stats Stats; public bool Stale;
+        public string Raw;                            // the reply as received (kept on disk as the next start's opening results)
     }
 
     public class VerInfo { public long Ver = -1; public Palette Theme; }
@@ -79,15 +81,15 @@ namespace SearchApp
                 return r;
             }
         }
-        async Task<object> GetJson(string url, CancellationToken ct)
+        async Task<string> GetText(string url, CancellationToken ct)
         {
             using (var r = await Send(() => new HttpRequestMessage(HttpMethod.Get, url), ct).ConfigureAwait(false))
             {
                 if (!r.IsSuccessStatusCode) throw new HttpRequestException(((int)r.StatusCode).ToString());
-                string s = await r.Content.ReadAsStringAsync().ConfigureAwait(false);
-                return Js.DeserializeObject(s);
+                return await r.Content.ReadAsStringAsync().ConfigureAwait(false);
             }
         }
+        async Task<object> GetJson(string url, CancellationToken ct) { return Js.DeserializeObject(await GetText(url, ct).ConfigureAwait(false)); }
         async Task<object> PostJson(string url, object body, CancellationToken ct)
         {
             string payload = Js.Serialize(body);
@@ -111,6 +113,7 @@ namespace SearchApp
             var d = D(o); var h = new Hit();
             h.Remote = Str(G(d, "remote")) ?? ""; h.Path = Str(G(d, "path")) ?? h.Remote; h.Mtime = Str(G(d, "mtime")); h.Thumb = Str(G(d, "thumb")) ?? "";
             h.Size = Num(G(d, "size"), -1); h.Score = Num(G(d, "score"), double.NaN); h.Pages = (int)Num(G(d, "pages"), -1); h.WinPath = G(d, "winpath") as string;
+            var at = D(G(d, "attrs")); if (at != null && at.Count > 0) { h.Attrs = new Dictionary<string, string>(); foreach (var kv in at) h.Attrs[kv.Key] = Convert.ToString(kv.Value); }
             h.Ready = Bool(G(d, "ready")); h.Pending = Bool(G(d, "pending")); h.FileOk = Bool(G(d, "fileok"));
             return h;
         }
@@ -118,6 +121,7 @@ namespace SearchApp
         {
             var d = D(o); var q = new QueryResult();
             q.Count = (long)Num(G(d, "count"), 0); q.Stale = Bool(G(d, "stale"));
+            var cl = Arr(G(d, "columns")); if (cl.Count > 0) q.Columns = cl.Select(x => Convert.ToString(x)).ToList();
             foreach (var x in Arr(G(d, "results"))) q.Results.Add(ParseHit(x));
             foreach (var x in Arr(G(d, "errors"))) q.Errors.Add(Convert.ToString(x));
             var s = D(G(d, "stats"));
@@ -131,8 +135,9 @@ namespace SearchApp
 
         public async Task<QueryResult> Query(string q, int offset, int top, string cid, int seq, CancellationToken ct)
         {
-            var j = await GetJson(Url("/api/query", "q", q, "offset", offset.ToString(), "top", top.ToString(), "cid", cid, "seq", seq.ToString()), ct).ConfigureAwait(false);
-            return ParseQuery(j);
+            var s = await GetText(Url("/api/query", "q", q, "offset", offset.ToString(), "top", top.ToString(), "cid", cid, "seq", seq.ToString()), ct).ConfigureAwait(false);
+            var r = ParseQuery(Js.DeserializeObject(s)); r.Raw = s;
+            return r;
         }
         public async Task<VerInfo> Ver(CancellationToken ct)
         {
@@ -149,6 +154,8 @@ namespace SearchApp
             foreach (var x in Arr(G(d, "dates"))) f.Dates.Add(Convert.ToString(x));
             foreach (var x in Arr(G(d, "mimes"))) f.Mimes.Add(Convert.ToString(x));
             foreach (var x in Arr(G(d, "exts"))) f.Exts.Add(Convert.ToString(x));
+            foreach (var x in Arr(G(d, "columns"))) f.Columns.Add(Convert.ToString(x));
+            var ci = D(G(d, "column_info")); if (ci != null) foreach (var kv in ci) f.ColumnInfo[kv.Key] = Convert.ToString(kv.Value);
             foreach (var x in Arr(G(d, "attrs")))
             {
                 var a = Arr(x); if (a.Count < 2) continue;

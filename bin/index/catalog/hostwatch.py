@@ -21,7 +21,7 @@ def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 class RemoteSync(catalog.SourceStore):
-    def put(self, path, size, mtime, kind):
+    def put(self, path, size, mtime, kind, owner=None):
         keep, gone = False, []
         for eid, sz, mt in self.db.execute(
                 "SELECT e.id, e.size, e.mtime FROM entries e WHERE e.path=? AND EXISTS "
@@ -33,6 +33,9 @@ class RemoteSync(catalog.SourceStore):
         self.drop(gone)
         if not keep:
             self.add(path, size, mtime, kind)
+        if owner:       # file owner sent by the Windows watcher: stored like the document-system owner so //owner finds server files
+            self.db.execute("INSERT OR REPLACE INTO entry_attrs SELECT id, 'owner', ? FROM entries WHERE path=? AND size IS ? AND mtime IS ?",
+                            (owner, path, size, mtime))
         self.touched.add(path)
 
     def delete(self, path):
@@ -81,7 +84,7 @@ class HostWatch:
                     continue
                 kind = op["op"]
                 if kind == "put":
-                    store.put(path, op["s"], op["m"], op["k"])
+                    store.put(path, op["s"], op["m"], op["k"], op.get("o"))
                 elif kind == "del":
                     store.delete(path)
                 elif kind == "delprefix":

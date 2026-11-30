@@ -34,16 +34,16 @@ namespace SearchApp
             {
                 b.Background = Th.Bg; b.BorderBrush = Th.Border;
                 Canvas.SetLeft(b, 12); Canvas.SetTop(b, 44); b.Width = Math.Max(100, TitleLine.ActualWidth);
-                b.MaxHeight = Math.Max(100, ActualHeight * 0.5);
+                b.MaxHeight = Math.Max(100, ActualHeight * 0.42);
             }
             b.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         }
         FrameworkElement DropRow(string v, string l, bool on, bool bold, Action click)
         {
             var g = new Grid { Background = on ? Th.Sel : Brushes.Transparent };
-            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 3, 10, 3) };
-            sp.Children.Add(new TextBlock { Text = v, FontFamily = Fonts.Family, FontSize = 12, FontWeight = FontWeights.Bold, Foreground = Th.Accent, Margin = new Thickness(0, 0, 14, 0), TextTrimming = TextTrimming.CharacterEllipsis });
-            if (!string.IsNullOrEmpty(l)) sp.Children.Add(new TextBlock { Text = l, FontFamily = Fonts.Family, FontSize = 11, Foreground = Th.Dim, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 8, 0) };
+            sp.Children.Add(new TextBlock { Text = v, FontFamily = Fonts.Family, FontSize = 11.5, LineHeight = 15, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, FontWeight = FontWeights.Bold, Foreground = Th.Accent, Margin = new Thickness(0, 0, 10, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+            if (!string.IsNullOrEmpty(l)) sp.Children.Add(new TextBlock { Text = l, FontFamily = Fonts.Family, FontSize = 10.5, LineHeight = 15, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Th.Dim, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             g.Children.Add(sp);
             if (on) g.Children.Add(new Border { Width = 3, Background = Th.Accent, HorizontalAlignment = HorizontalAlignment.Left });
             if (click != null) g.PreviewMouseLeftButtonDown += (s, e) => { e.Handled = true; click(); };

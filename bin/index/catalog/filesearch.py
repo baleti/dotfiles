@@ -822,17 +822,18 @@ class NameTable:
             return [(val(sorts[0]), sign), (path, sign)]
         return [(val(k), sign) for k in sorts] + [(path, 1)]
 
-    def query(self, q, sort="date", desc=True, offset=0, limit=200, extras=(), cancel=None):
+    def query(self, q, sort="date", desc=True, offset=0, limit=200, extras=(), cancel=None, keep=True):
         """(rows, total, stats) for one window of the matches; the full match list is cached per query.
         `extras`: further, separately loaded tables (the restic and btrfs backups) whose matches are merged in."""
         extras = [t for t in extras if t is not None and len(t.paths) > 0]
         t_start = time.perf_counter()
-        self.last_used = time.time()
+        if keep:
+            self.last_used = time.time()
         key = (q, sort, bool(desc), tuple((id(t), t._ver) for t in extras))
         with self.lock:
             cached, ver = self._cache, self._ver
         if cached is None or cached[0] != key:
-            base = self._match(q, sort, desc)
+            base = self._match(q, sort, desc, keep)
             t_match = time.perf_counter()
             if cancel is not None and cancel():          # a newer query was typed meanwhile: do not spend the rest
                 return [], 0, {}
@@ -844,7 +845,7 @@ class NameTable:
             stats = _merge_stats(parts)
             t_stats = time.perf_counter()
             with self.lock:
-                if self._ver == ver:
+                if keep and self._ver == ver:
                     self._cache = (key, base, d_idx, delta, stats, e_idx)
             if SLOW_MS and (t_stats - t_start) * 1000 > SLOW_MS:
                 print(f"slow query {q!r}: match {1000*(t_match-t_start):.0f} ms (incl. waiting for the GIL/locks), "
@@ -892,7 +893,7 @@ class NameTable:
                 int(mts[dated].max()) if dated.any() else None,
                 by_kind, step > 1)
 
-    def _match(self, q, sort, desc):
+    def _match(self, q, sort, desc, keep=True):
         attrs, q = split_attr_tags(q)
         wanted, not_wanted, rest = split_mime_all(q)
         tags, rest = split_tags(rest)
@@ -924,11 +925,6 @@ class NameTable:
                 idx = last[2][keep]
                 if dead is not None:
                     idx = idx[~dead[idx]]
-                if tags["name"] or tags["dm"] or tags["!name"] or tags["!dm"]:
-                    rest_tags = {"name": tags["name"], "path": [], "size": [], "dm": tags["dm"],
-                                 "!name": tags["!name"], "!dm": tags["!dm"]}
-                    idx = np.array([i for i in idx.tolist()
-                                    if tag_ok(i, self.paths, self.sizes, self.mtimes, [], rest_tags)], np.int64)
                 with self.lock:
                     self._last = (rest_key, terms, idx)
                 return idx
@@ -977,14 +973,28 @@ class NameTable:
             sign = -1 if desc else 1
             cols = [sort_keys["path"][idx]] + [sign * sort_keys[k][idx] for k in reversed(sorts)]
             idx = idx[np.lexsort(cols)]
-        if tags["name"] or tags["path"] or tags["dm"] or tags["!name"] or tags["!dm"]:
-            rest_tags = {"name": tags["name"], "path": [], "size": [], "dm": tags["dm"],
-                         "!name": tags["!name"], "!dm": tags["!dm"]}
+        # //name: a file name holding the value implies its line holds it, so the byte scan (native, cached) picks the
+        # few candidates and only those get the per-row name check (a Python pass over millions of rows takes tens of seconds)
+        for v in tags["name"]:
+            idx = idx[self._alt_mask(v.lower())[idx]]
+            idx = idx[self._name_hits(idx, v)]
+        for v in tags["!name"]:
+            cand = np.flatnonzero(self._alt_mask(v.lower())[idx])
+            if len(cand):
+                idx = np.delete(idx, cand[self._name_hits(idx[cand], v)])
+        if tags["path"] or tags["dm"] or tags["!dm"]:
+            rest_tags = {"name": [], "path": [], "size": [], "dm": tags["dm"], "!name": [], "!dm": tags["!dm"]}
             idx = np.array([i for i in idx.tolist()
                             if tag_ok(i, self.paths, self.sizes, self.mtimes, [], rest_tags)], np.int64)
-        with self.lock:
-            self._last = (rest_key, terms, idx)
+        if keep:
+            with self.lock:
+                self._last = (rest_key, terms, idx)
         return idx
+
+    def _name_hits(self, idx, value):
+        """bool per entry of idx: its file name satisfies the //name value."""
+        paths = self.paths
+        return np.fromiter((name_has(paths[i].rsplit("/", 1)[-1].lower(), value) for i in idx.tolist()), bool, len(idx))
 
     def _attr_paths(self, tag, val):
         db = self.db_path if (self.db_path and os.path.exists(self.db_path)) else ATTR_DB

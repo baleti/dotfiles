@@ -14,28 +14,49 @@ namespace SearchApp
     {
         public double Thumb = 16; public bool HasScore;
         public Dictionary<string, double> CW = new Dictionary<string, double>();
-        public double[] X = new double[8], W = new double[8]; public bool ShowOwner;
+        public const int MaxExtra = 12;
+        public double[] X = new double[8 + MaxExtra], W = new double[8 + MaxExtra]; public bool ShowOwner;
         public static readonly string[] Keys = { "name", "path", "size", "pages", "date", "owner" };
+        public List<string> Extra = new List<string>();      // document-attribute columns added with /at, drawn after the score slot
+        public HashSet<string> Show;                          // columns the server resolved from /at /rt /ft (null: the defaults)
+        public void SetShown(List<string> cols)
+        {
+            Extra.Clear(); Show = null; if (cols == null || cols.Count == 0) return;
+            Show = new HashSet<string>(cols);
+            foreach (var c in cols) if (Array.IndexOf(Keys, c) < 0 && Extra.Count < MaxExtra) Extra.Add(c);
+        }
+        /// <summary>Owner also stays on when the Settings checkbox is ticked; the other built-in columns follow the server's list.</summary>
+        public bool On(string k) { return k == "owner" ? (ShowOwner || (Show != null && Show.Contains(k))) : (Show == null || Show.Contains(k)); }
+        public string KeyOf(int i) { return i <= 6 ? Keys[i - 1] : i == 7 ? "score" : Extra[i - 8]; }
         static readonly Dictionary<string, double> Def = new Dictionary<string, double> { { "size", 76 }, { "pages", 44 }, { "date", 116 }, { "owner", 150 } };
         public bool Fixed(string k) { double v; return CW.TryGetValue(k, out v) && v > 0; }
         public void Layout(double width)
         {
             W[0] = 6 + Thumb + 12;
-            W[3] = Fixed("size") ? CW["size"] : Def["size"]; W[4] = Fixed("pages") ? CW["pages"] : Def["pages"]; W[5] = Fixed("date") ? CW["date"] : Def["date"];
-            W[6] = ShowOwner ? (Fixed("owner") ? CW["owner"] : Def["owner"]) : 0; W[7] = HasScore ? 44 : 0;
-            bool nf = Fixed("name"), pf = Fixed("path");
-            double free = width - W[0] - W[3] - W[4] - W[5] - W[6] - W[7];
-            if (nf) { W[1] = CW["name"]; free -= W[1]; }
-            if (pf) { W[2] = CW["path"]; free -= W[2]; }
-            if (!nf && !pf)
+            W[3] = !On("size") ? 0 : Fixed("size") ? CW["size"] : Def["size"]; W[4] = !On("pages") ? 0 : Fixed("pages") ? CW["pages"] : Def["pages"]; W[5] = !On("date") ? 0 : Fixed("date") ? CW["date"] : Def["date"];
+            W[6] = On("owner") ? (Fixed("owner") ? CW["owner"] : Def["owner"]) : 0; W[7] = HasScore ? 44 : 0;
+            double extras = 0;
+            for (int k = 0; k < MaxExtra; k++) { W[8 + k] = k < Extra.Count ? (Fixed(Extra[k]) ? CW[Extra[k]] : 150) : 0; extras += W[8 + k]; }
+            bool son = On("name"), sp = On("path");
+            bool nf = son && Fixed("name"), pf = sp && Fixed("path");
+            double free = width - W[0] - W[3] - W[4] - W[5] - W[6] - W[7] - extras;
+            W[1] = 0; W[2] = 0;
+            if (son && sp)
             {
-                double n = free * 30 / 70, p = free * 40 / 70;
-                if (n < 60) { n = 60; p = Math.Max(60, free - 60); } else if (p < 60) { p = 60; n = Math.Max(60, free - 60); }
-                W[1] = n; W[2] = p;
+                if (nf) { W[1] = CW["name"]; free -= W[1]; }
+                if (pf) { W[2] = CW["path"]; free -= W[2]; }
+                if (!nf && !pf)
+                {
+                    double n = free * 30 / 70, p = free * 40 / 70;
+                    if (n < 60) { n = 60; p = Math.Max(60, free - 60); } else if (p < 60) { p = 60; n = Math.Max(60, free - 60); }
+                    W[1] = n; W[2] = p;
+                }
+                else if (!nf) W[1] = Math.Max(60, free);
+                else if (!pf) W[2] = Math.Max(60, free);
             }
-            else if (!nf) W[1] = Math.Max(60, free);
-            else if (!pf) W[2] = Math.Max(60, free);
-            double x = 0; for (int i = 0; i < 8; i++) { X[i] = x; x += W[i]; }
+            else if (son) W[1] = Math.Max(60, free);
+            else if (sp) W[2] = Math.Max(60, free);
+            double x = 0; for (int i = 0; i < 8 + MaxExtra; i++) { X[i] = x; x += W[i]; }
         }
     }
 
@@ -174,12 +195,18 @@ namespace SearchApp
                 DrawThumb(dc, h, new Rect(6, y + Math.Round((g.Stride - th) / 2), th, th), dpi);
                 if (h == null) continue;
                 var sd = Dsl.SplitDir(h.Path);
-                var f = NameFt(sd[1], 11, c.W[1] - 8, sel, "n"); dc.DrawText(f, new Point(c.X[1], y + (g.Stride - f.Height) / 2));
-                f = Plain(sd[0], 11, Th.Dim, c.W[2] - 8, "p"); dc.DrawText(f, new Point(c.X[2], y + (g.Stride - f.Height) / 2));
-                if (h.HasSize) { f = Plain(Dsl.HSize(h.Size), 11, Th.Dim, c.W[3] - 8, "s"); dc.DrawText(f, new Point(c.X[3], y + (g.Stride - f.Height) / 2)); }
-                if (h.Pages >= 0) { f = Plain(h.Pages.ToString(), 11, Th.Dim, c.W[4] - 8, "g"); dc.DrawText(f, new Point(c.X[4], y + (g.Stride - f.Height) / 2)); }
-                if (!string.IsNullOrEmpty(h.Mtime)) { f = Plain(Dsl.STime(h.Mtime), 11, Th.Dim, c.W[5] - 8, "d"); dc.DrawText(f, new Point(c.X[5], y + (g.Stride - f.Height) / 2)); }
-                if (c.ShowOwner) { string ow = Owners.Get(h); if (!string.IsNullOrEmpty(ow)) { f = Plain(ow, 11, Th.Dim, c.W[6] - 8, "o"); dc.DrawText(f, new Point(c.X[6], y + (g.Stride - f.Height) / 2)); } }
+                FormattedText f;
+                if (c.W[1] > 0) { f = NameFt(sd[1], 11, c.W[1] - 8, sel, "n"); dc.DrawText(f, new Point(c.X[1], y + (g.Stride - f.Height) / 2)); }
+                if (c.W[2] > 0) { f = Plain(sd[0], 11, Th.Dim, c.W[2] - 8, "p"); dc.DrawText(f, new Point(c.X[2], y + (g.Stride - f.Height) / 2)); }
+                if (c.W[3] > 0 && h.HasSize) { f = Plain(Dsl.HSize(h.Size), 11, Th.Dim, c.W[3] - 8, "s"); dc.DrawText(f, new Point(c.X[3], y + (g.Stride - f.Height) / 2)); }
+                if (c.W[4] > 0 && h.Pages >= 0) { f = Plain(h.Pages.ToString(), 11, Th.Dim, c.W[4] - 8, "g"); dc.DrawText(f, new Point(c.X[4], y + (g.Stride - f.Height) / 2)); }
+                if (c.W[5] > 0 && !string.IsNullOrEmpty(h.Mtime)) { f = Plain(Dsl.STime(h.Mtime), 11, Th.Dim, c.W[5] - 8, "d"); dc.DrawText(f, new Point(c.X[5], y + (g.Stride - f.Height) / 2)); }
+                if (c.W[6] > 0) { string ow = Owners.Get(h); string av; if (string.IsNullOrEmpty(ow) && h.Attrs != null && h.Attrs.TryGetValue("owner", out av)) ow = av; if (!string.IsNullOrEmpty(ow)) { f = Plain(ow, 11, Th.Dim, c.W[6] - 8, "o"); dc.DrawText(f, new Point(c.X[6], y + (g.Stride - f.Height) / 2)); } }
+                for (int k = 0; k < c.Extra.Count; k++)
+                {
+                    string av; if (h.Attrs == null || !h.Attrs.TryGetValue(c.Extra[k], out av) || string.IsNullOrEmpty(av)) continue;
+                    var ef = Plain(av, 11, Th.Dim, c.W[8 + k] - 8, "x" + k); dc.DrawText(ef, new Point(c.X[8 + k], y + (g.Stride - ef.Height) / 2));
+                }
                 if (score && h.HasScore) { f = Plain(h.Score.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), 12, Th.Accent, c.W[7], "c"); dc.DrawText(f, new Point(c.X[7], y + (g.Stride - f.Height) / 2)); }
             }
         }
@@ -294,8 +321,8 @@ namespace SearchApp
         public void ThemeChanged() { tc.Clear(); InvalidateVisual(); }
         public double ColW(string k) { return Cols.W[1 + Array.IndexOf(ColModel.Keys, k)]; }
 
-        int CellAt(double x) { for (int i = 1; i <= 7; i++) if (Cols.W[i] > 0 && x >= Cols.X[i] && x < Cols.X[i] + Cols.W[i]) return i; return -1; }
-        int GripAt(double x) { for (int i = 2; i <= 6; i++) { if (Cols.W[i] <= 0) continue; double r = Cols.X[i]; if (x >= r - 6 && x <= r + 6) return i; } return -1; }
+        int CellAt(double x) { for (int i = 1; i < 8 + Cols.Extra.Count; i++) if (Cols.W[i] > 0 && x >= Cols.X[i] && x < Cols.X[i] + Cols.W[i]) return i; return -1; }
+        int GripAt(double x) { for (int i = 2; i < 8 + Cols.Extra.Count; i++) { if (i == 7 || Cols.W[i] <= 0) continue; double r = Cols.X[i]; if (x >= r - 6 && x <= r + 6) return i; } return -1; }
 
         protected override void OnRender(DrawingContext dc)
         {
@@ -303,19 +330,19 @@ namespace SearchApp
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
             Cols.Layout(Math.Max(0, ActualWidth - RightPad));
             var si = Dsl.SortInfo(Query); string pc = si.Explicit ? Dsl.ColOfKey(si.Key) : null;
-            for (int i = 1; i <= 7; i++)
+            for (int i = 1; i < 8 + Cols.Extra.Count; i++)
             {
                 if (Cols.W[i] <= 0) continue;
-                string k = i <= 6 ? ColModel.Keys[i - 1] : "score";
+                string k = Cols.KeyOf(i);
                 bool arrow = si.Explicit && i <= 5 && (pc == k || si.Keys.Skip(1).Any(x => Dsl.ColOfKey(x) == k));
-                string label = Labels[i - 1] + (arrow ? (si.Desc ? " ▼" : " ▲") : "");
+                string label = (i <= 7 ? Labels[i - 1] : Cols.Extra[i - 8].ToUpperInvariant()) + (arrow ? (si.Desc ? " ▼" : " ▲") : "");
                 Brush b = pc == k ? Th.Accent : (arrow ? Th.Text : Th.Dim);
                 string key = label + "|" + (pc == k ? "p" : arrow ? "s" : "d") + "|" + (int)Cols.W[i];
                 var ft = tc.Get(key, () => Txt.Make(label, 10, b, false, Cols.W[i]));
                 dc.DrawText(ft, new Point(Cols.X[i], ActualHeight - ft.Height - 2));
             }
             int g = drag >= 0 ? drag : hot;
-            if (g >= 2 && g <= 6) { double r = Cols.X[g]; dc.DrawRoundedRectangle(Th.Accent, null, new Rect(r - 1, 2, 2, ActualHeight - 3), 1, 1); }
+            if (g >= 2 && g != 7) { double r = Cols.X[g]; dc.DrawRoundedRectangle(Th.Accent, null, new Rect(r - 1, 2, 2, ActualHeight - 3), 1, 1); }
         }
 
         public void RaiseSort(string k) { if (SortClick != null) SortClick(k); }
@@ -324,7 +351,7 @@ namespace SearchApp
             var p = e.GetPosition(this);
             if (drag >= 0)
             {
-                string k = ColModel.Keys[drag - 1]; moved = true;
+                string k = Cols.KeyOf(drag); moved = true;
                 double v = Math.Round(Math.Max(Const.MinW, Math.Min(startW - (p.X - x0), startW + spare)));
                 Cols.CW[k] = v;
                 if (k == "name") Cols.CW.Remove("path"); else if (k == "path") Cols.CW.Remove("name");
@@ -339,7 +366,7 @@ namespace SearchApp
             var p = e.GetPosition(this); int g = GripAt(p.X);
             if (g > 0)
             {
-                string k = ColModel.Keys[g - 1];
+                string k = Cols.KeyOf(g);
                 if (e.ClickCount == 2) { Cols.CW.Remove(k); InvalidateVisual(); if (Resized != null) Resized(); if (WidthsChanged != null) WidthsChanged(); e.Handled = true; return; }
                 drag = g; x0 = p.X; startW = Cols.W[g]; moved = false;
                 var absorb = (k == "name" || k == "path") ? new[] { k == "name" ? "path" : "name" } : new[] { "name", "path" }.Where(c => !Cols.Fixed(c)).ToArray();

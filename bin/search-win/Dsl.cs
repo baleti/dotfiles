@@ -13,6 +13,9 @@ namespace SearchApp
     public class Facets
     {
         public List<string> Dates = new List<string>(), Mimes = new List<string>(), Exts = new List<string>();
+        /// <summary>Column names /at /rt /ft can name (built-in columns, then every document attribute).</summary>
+        public List<string> Columns = new List<string>();
+        public Dictionary<string, string> ColumnInfo = new Dictionary<string, string>();
         /// <summary>Document attributes from the server: name, number of files, common values.</summary>
         public List<Attr> Attrs = new List<Attr>();
         /// <summary>Further tags the server knows (for example //pages): name, description.</summary>
@@ -26,7 +29,7 @@ namespace SearchApp
         public static readonly string[][] Cols = {
             new[]{"name","NAME","name"}, new[]{"path","PATH","path"}, new[]{"size","SIZE","size"},
             new[]{"pages","#P","pages"}, new[]{"date","MODIFIED","date-modified"} };
-        static readonly HashSet<string> Verbs = new HashSet<string>(("fts full-text-search chroma semantic clip face s sort g group show-dotfiles hide-dotfiles show-backup hide-backup show-backup-restic hide-backup-restic show-backup-btrfs hide-backup-btrfs show-fts-rvt hide-fts-rvt show-fts-dwg hide-fts-dwg").Split(' '));
+        static readonly HashSet<string> Verbs = new HashSet<string>(("at add-type rt remove-type ft filter-type fts full-text-search chroma semantic clip face s sort g group show-dotfiles hide-dotfiles show-backup hide-backup show-backup-restic hide-backup-restic show-backup-btrfs hide-backup-btrfs show-fts-rvt hide-fts-rvt show-fts-dwg hide-fts-dwg").Split(' '));
         static readonly HashSet<string> Tags = new HashSet<string>("name path size dm mime ext file".Split(' '));
         /// <summary>Attribute and extra tag names from the server: a //word that is a part of one of them is a command too.</summary>
         public static List<string> AttrNames = new List<string>();
@@ -164,7 +167,9 @@ namespace SearchApp
         }
 
         // ---- completion ----
+        static readonly HashSet<string> ColKeyVerbs = new HashSet<string> { "/at", "/add-type", "/rt", "/remove-type", "/ft", "/filter-type" };
         static readonly string[][] VerbList = {
+            new[]{"/at ","(/add-type) show more columns: /at owner,project  (owner, project, status ... any document attribute)"},new[]{"/rt ","(/remove-type) hide columns: /rt pages,size"},new[]{"/ft ","(/filter-type) show only these columns: /ft name,path,owner"},new[]{"/add-type ","(/at) show more columns"},new[]{"/remove-type ","(/rt) hide columns"},new[]{"/filter-type ","(/ft) show only these columns"},
             new[]{"/fts ","full-text search over every content index: /fts beta design //mime pdf"},new[]{"/chroma ","files whose text is closest in meaning (semantic): /chroma clash tolerances for BIM"},new[]{"/clip ","photos matching what they show (CLIP text): /clip brick"},new[]{"/face ","photos showing a registered person: /face daniel"},new[]{"/s/","(/sort) order the results by a field, e.g. /s/size/desc"},new[]{"/sort/","(/s) order the results by a field, e.g. /sort/size/desc"},new[]{"/g/","(/group) fold the results into sections, e.g. /g/dm/week or /g/pf/2"},new[]{"/group/","(/g) fold the results into sections, e.g. /group/dm/week"},new[]{"/show-dotfiles ","include names starting with a dot (this search only)"},new[]{"/hide-dotfiles ","leave out names starting with a dot (this search only)"},new[]{"/show-backup ","include restic backups and btrfs snapshots (this search only)"},new[]{"/hide-backup ","leave out restic backups and btrfs snapshots"},new[]{"/show-backup-restic ","include restic backups only"},new[]{"/hide-backup-restic ","leave out restic backups"},new[]{"/show-backup-btrfs ","include btrfs snapshots only"},new[]{"/hide-backup-btrfs ","leave out btrfs snapshots"},new[]{"/show-fts-rvt ","content searches (/fts, /chroma) include Revit files: rvt rfa rte rft"},new[]{"/hide-fts-rvt ","content searches leave out Revit files"},new[]{"/show-fts-dwg ","content searches include AutoCAD drawings"},new[]{"/hide-fts-dwg ","content searches leave out AutoCAD drawings"}};
         static readonly string[][] TagList = {
             new[]{"name","file name contains"},new[]{"path","folder path contains"},new[]{"size","file size, e.g. >5M or <200K"},new[]{"dm","date modified, pick a month"},new[]{"mime","file kind: image, pdf, text, code, ..."},new[]{"ext","file extension, e.g. .pdf or .csv"},new[]{"file","file-name search mode"}};
@@ -194,6 +199,24 @@ namespace SearchApp
         static bool Includes(string hay, string needle) { return hay.IndexOf(needle, StringComparison.Ordinal) >= 0; }
         static string Last(IList<string> a) { return a[a.Count - 1]; }
 
+        /// <summary>Columns shown after the column verbs among <paramref name="words"/>, left to right from the defaults: /at appends matches, /rt removes them, /ft keeps only them.</summary>
+        static List<string> ShownColumns(IList<string> words, IList<string> vocab)
+        {
+            var cur = new List<string> { "name", "path", "size", "pages", "date" };
+            for (int i = 0; i < words.Count; i++)
+            {
+                string t = words[i].ToLowerInvariant();
+                int op = (t == "/at" || t == "/add-type") ? 1 : (t == "/rt" || t == "/remove-type") ? 2 : (t == "/ft" || t == "/filter-type") ? 3 : 0;
+                if (op == 0 || i + 1 >= words.Count || "/\"!".IndexOf(words[i + 1][0]) >= 0) continue;
+                var keys = words[i + 1].ToLowerInvariant().Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                Func<string, bool> hit = n => keys.Any(k => n.ToLowerInvariant().Contains(k));
+                if (op == 1) { foreach (var n in vocab) if (hit(n) && !cur.Contains(n)) cur.Add(n); }
+                else if (op == 2) cur = cur.Where(n => !hit(n)).ToList();
+                else cur = cur.Where(hit).ToList();
+                i++;
+            }
+            return cur;
+        }
         public static int Completions(string q, Facets facets, IList<string> hist, List<Cand> outl)
         {
             // start = index after the last whitespace that is followed only by non-space up to the end
@@ -205,6 +228,17 @@ namespace SearchApp
             string prev = words.Length > 0 ? words[words.Length - 1] : "";
             if (prev.Length > 0 && prev[0] == '!') prev = prev.Substring(1);
             outl.Clear();
+            if (ColKeyVerbs.Contains(prev.ToLowerInvariant()) && (frag.Length == 0 || (frag[0] != '/' && frag[0] != '"')))
+            {
+                // keys of /at /rt /ft: a comma list of column names, each a substring
+                int cc = frag.LastIndexOf(',') + 1; string cf = frag.Substring(cc).ToLowerInvariant();
+                var have = frag.Substring(0, cc).Split(',').Select(x => x.ToLowerInvariant()).ToList();
+                IEnumerable<string> vocab = facets != null && facets.Columns.Count > 0 ? (IEnumerable<string>)facets.Columns : ColModel.Keys;
+                string pl = prev.ToLowerInvariant();   // /at offers only what is not shown yet (defaults plus earlier column verbs)
+                var shown = (pl == "/at" || pl == "/add-type") ? ShownColumns(words.Take(words.Length - 1).ToList(), vocab.ToList()) : new List<string>();
+                foreach (var n in vocab) if (n.ToLowerInvariant().Contains(cf) && !have.Contains(n.ToLowerInvariant()) && !shown.Contains(n)) { string ci; outl.Add(new Cand(frag.Substring(0, cc) + n + " ", facets != null && facets.ColumnInfo.TryGetValue(n, out ci) ? ci : "column")); }
+                return start;
+            }
             if (frag.Length > 0 && frag[0] == '/' && !frag.StartsWith("//") && !Includes(frag, " ") && !prev.StartsWith("//"))
             {
                 foreach (var vl in VerbList) if (vl[0].StartsWith(frag, StringComparison.Ordinal) && !Includes(frag.Substring(1), "/")) outl.Add(new Cand(vl[0], vl[1]));

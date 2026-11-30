@@ -18,6 +18,13 @@ Source is plain C# with no XAML (the UI is built in code), so the Linux SDK cros
 Start `%USERPROFILE%\SearchApp\SearchApp.exe`, right-click its taskbar icon, "Pin to taskbar", then drag the icon to the first
 slot. Win+1 now starts it (or switches to it).
 
+## Opening results
+
+A starting window lists results at once: the first page of the last query is kept in
+`%LOCALAPPDATA%\SearchApp\first-page.txt` (written by the app after every search, refreshed every 30 s by the `--watch`
+process when the catalog changed), shown before the server is asked, then refreshed in place. On the server side the answer to
+the empty query is itself computed ahead of time. Content searches are not kept.
+
 ## Config (`%APPDATA%\SearchApp\config.json`)
 
     {"server":"http://127.0.0.1:8795",

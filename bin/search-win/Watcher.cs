@@ -59,10 +59,33 @@ namespace SearchApp
                 if (cfg.Watch.Count == 0) { Log("no \"watch\" folders in config.json, nothing to do"); return 2; }
                 var w = new Watcher(cfg.Watch);
                 w.Start();
+                var keeper = new Timer(_ => KeepFirstPage(), null, 5000, Timeout.Infinite);
+                keepTimer = keeper;
                 stop.WaitOne();
+                keeper.Dispose();
                 w.Stop();
                 return 0;
             }
+        }
+
+        // ---- the opening results (FirstPage) ----
+        static Timer keepTimer; static Api keepApi; static string keptQ; static long keptVer = long.MinValue;
+        /// <summary>Every 30 s: when the catalog or the last query changed, fetch that query's first page and keep it on disk.</summary>
+        static void KeepFirstPage()
+        {
+            try
+            {
+                var cfg = Config.Load();
+                string q = cfg.LastQuery ?? "";
+                if (!FirstPage.Keeps(q)) return;
+                if (keepApi == null || keepApi.Base != cfg.Server) keepApi = new Api(cfg.Server);
+                long v = keepApi.Ver(CancellationToken.None).GetAwaiter().GetResult().Ver;
+                if (q == keptQ && v == keptVer && File.Exists(FirstPage.FilePath)) return;
+                var r = keepApi.Query(q, 0, Const.Page, "watcher", 0, CancellationToken.None).GetAwaiter().GetResult();
+                if (r.Errors.Count == 0 && !r.Stale) { FirstPage.Save(q, r.Raw); keptQ = q; keptVer = v; }
+            }
+            catch { }                                   // server away: the next round tries again
+            finally { try { keepTimer.Change(30000, Timeout.Infinite); } catch { } }
         }
 
         // ---- output ----
@@ -103,7 +126,8 @@ namespace SearchApp
         void Put(string winPath, long? size, DateTime mtimeUtc, string kind)
         {
             string p = ToWsl(winPath); if (p == null) return;
-            Emit("{\"op\":\"put\",\"p\":" + J(p) + ",\"s\":" + (size.HasValue ? size.Value.ToString() : "null") + ",\"m\":" + Epoch(mtimeUtc) + ",\"k\":\"" + kind + "\"}");
+            string own = (kind == "file" || kind == "dir") ? OwnerCache.Read(winPath) : "";   // NTFS owner, for //owner in the catalog
+            Emit("{\"op\":\"put\",\"p\":" + J(p) + ",\"s\":" + (size.HasValue ? size.Value.ToString() : "null") + ",\"m\":" + Epoch(mtimeUtc) + ",\"k\":\"" + kind + "\"" + (string.IsNullOrEmpty(own) ? "" : ",\"o\":" + J(own)) + "}");
         }
         void Del(string winPath) { string p = ToWsl(winPath); if (p != null) Emit("{\"op\":\"delprefix\",\"p\":" + J(p) + "}"); }
 
