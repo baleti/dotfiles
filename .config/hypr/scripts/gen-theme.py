@@ -89,6 +89,7 @@ STATE_DIR = Path.home() / ".local/state/quickshell"
 GTK3_DIR = Path.home() / ".config/gtk-3.0"
 GTK4_DIR = Path.home() / ".config/gtk-4.0"
 KDEGLOBALS = Path.home() / ".config/kdeglobals"
+QT6CT_DIR = Path.home() / ".config" / "qt6ct"
 COLOR_SCHEME_NAME = "MaterialYou"
 COLOR_SCHEME_FILE = Path.home() / f".local/share/color-schemes/{COLOR_SCHEME_NAME}.colors"
 ALACRITTY_COLORS = Path.home() / ".config/alacritty/colors.toml"
@@ -553,6 +554,9 @@ def patch_kdeglobals_inline(out: dict) -> None:
         cp.add_section("General")
     cp.set("General", "AccentColor", rgb(out["primary"]))
     cp.set("General", "ColorScheme", COLOR_SCHEME_NAME)
+    if not cp.has_section("UiSettings"):
+        cp.add_section("UiSettings")
+    cp.set("UiSettings", "ColorScheme", COLOR_SCHEME_NAME)
     for section in ("KDE", "General"):
         if not cp.has_section(section):
             cp.add_section(section)
@@ -562,25 +566,59 @@ def patch_kdeglobals_inline(out: dict) -> None:
     atomic_write(KDEGLOBALS, buf.getvalue())
 
 
+def write_qt6ct() -> None:
+    """Qt platform theme without Plasma (plasma-integration was removed
+    2026-11-30): translate the MaterialYou scheme written above into a qt6ct
+    palette. qt6ct watches its config directory, so rewriting these files
+    also recolours running Qt apps."""
+    c = configparser.ConfigParser(strict=False, interpolation=None)
+    c.optionxform = str
+    c.read(COLOR_SCHEME_FILE)
+
+    def g(section: str, key: str) -> str:
+        r, gr, b = (int(x) for x in c[f"Colors:{section}"][key].split(",")[:3])
+        return f"#ff{r:02x}{gr:02x}{b:02x}"
+
+    window, view, button = g("Window", "BackgroundNormal"), g("View", "BackgroundNormal"), g("Button", "BackgroundNormal")
+    dim, sel = g("View", "ForegroundInactive"), g("Selection", "BackgroundNormal")
+    # QPalette::ColorRole order, WindowText .. Accent
+    active = [
+        g("Window", "ForegroundNormal"), button, button, button, view, window,
+        g("View", "ForegroundNormal"), g("Selection", "ForegroundNormal"),
+        g("Button", "ForegroundNormal"), view, window, "#ff000000", sel,
+        g("Selection", "ForegroundNormal"), g("View", "ForegroundLink"),
+        g("View", "ForegroundVisited"), g("View", "BackgroundAlternate"), view,
+        g("Tooltip", "BackgroundNormal"), g("Tooltip", "ForegroundNormal"), dim, sel,
+    ]
+    disabled = list(active)
+    for i in (0, 6, 8):
+        disabled[i] = dim
+    palette = QT6CT_DIR / "colors" / f"{COLOR_SCHEME_NAME}.conf"
+    palette.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(palette, "[ColorScheme]\n" + "".join(
+        f"{name}_colors={', '.join(colors)}\n"
+        for name, colors in (("active", active), ("disabled", disabled), ("inactive", active))
+    ))
+    font = '"{},10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"'
+    atomic_write(QT6CT_DIR / "qt6ct.conf", (
+        "[Appearance]\n"
+        "style=Breeze\n"
+        "icon_theme=Tela-blue-dark\n"
+        "custom_palette=true\n"
+        f"color_scheme_path={palette}\n"
+        "standard_dialogs=default\n"
+        "\n[Fonts]\n"
+        f"general={font.format('Noto Sans')}\n"
+        f"fixed={font.format('Hack')}\n"
+    ))
+
+
 def theme_kde(out: dict) -> None:
     write_color_scheme_file(out)
     patch_kdeglobals_inline(out)
-    # plasma-apply-colorscheme only re-copies the scheme into kdeglobals
-    # when the *name* changes -- with MaterialYou already current it
-    # short-circuits ("already set") and our regenerated colours never
-    # reach running apps (verified 2026-08-29). patch_kdeglobals_inline
-    # above already wrote the full palette straight into kdeglobals (the
-    # copy KColorScheme actually reads); this call still matters on a fresh
-    # login / real scheme switch, so keep it, non-fatal.
-    result = subprocess.run(
-        ["plasma-apply-colorscheme", COLOR_SCHEME_NAME],
-        capture_output=True, text=True,
-    )
-    if result.returncode != 0 and "already" not in (result.stdout + result.stderr).lower():
-        print(f"plasma-apply-colorscheme failed (non-fatal): {result.stderr.strip()}", file=sys.stderr)
+    write_qt6ct()
     # Force running KDE/Qt apps to re-read the kdeglobals palette regardless
-    # -- this is the KGlobalSettings signal plasma-apply-colorscheme emits
-    # internally after a real switch (ChangeType 0 = PaletteChanged).
+    # (KGlobalSettings notifyChange, ChangeType 0 = PaletteChanged).
     try:
         subprocess.run(
             ["dbus-send", "--session", "--type=signal", "/KGlobalSettings",
