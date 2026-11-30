@@ -6,7 +6,9 @@
 set -e
 cd "$(dirname "$0")"
 . tools/pc.sh
-dotnet build -c Release -o out 2>&1 | grep -E " error|Elapsed" | sort -u
+# a failed build must stop here, or the previous exe would be copied and reported as deployed
+log=$(dotnet build -c Release -o out 2>&1) || { printf '%s\n' "$log" | grep -E " error" | sort -u; echo "build failed, nothing deployed" >&2; exit 1; }
+printf '%s\n' "$log" | grep Elapsed
 ssh wsl "mkdir -p $PCDIR/out"
 scp -q out/SearchApp.exe wsl:$PCDIR/SearchApp.new.exe
 ssh wsl "cd $PCDIR && rm -f SearchApp-update.exe; [ -f SearchApp.exe ] && mv SearchApp.exe SearchApp.old-\$(date +%s).exe; mv SearchApp.new.exe SearchApp.exe; rm -f SearchApp.old-*.exe 2>/dev/null; ls"
