@@ -1632,7 +1632,11 @@ def _norm(t):
 
 
 REWIND_PICKER_MARK = "Restore the code and/or conversation to the point before"
-REWIND_CONFIRM_MARK = "Confirm you want to restore to the point before you sent this message"
+REWIND_CONFIRM_MARKS = (
+    "Confirm you want to restore to the point before you sent this message",
+    "Restore to the point before you sent this message",  # newer CLI wording
+)
+REWIND_CONFIRM_MARK = REWIND_CONFIRM_MARKS[0]
 _OPTION_RE = re.compile(r"^\s*[❯↓↑]?\s*(\d+)\.\s+(.*?)\s*$")
 _AGE_RE = re.compile(r"\((\d+)([smhd]) ago\)")
 _REWIND_DESC = {
@@ -1648,7 +1652,7 @@ REWIND_TTL = 300
 
 
 def _on_rewind_screen(screen):
-    return REWIND_PICKER_MARK in screen or REWIND_CONFIRM_MARK in screen
+    return REWIND_PICKER_MARK in screen or any(m in screen for m in REWIND_CONFIRM_MARKS)
 
 
 def _rewind_abort(pane):
@@ -1664,7 +1668,7 @@ def _rewind_abort(pane):
 def _parse_confirm(screen):
     lines = screen.split("\n")
     try:
-        i = next(k for k, l in enumerate(lines) if REWIND_CONFIRM_MARK in l)
+        i = next(k for k, l in enumerate(lines) if any(m in l for m in REWIND_CONFIRM_MARKS))
     except StopIteration:
         return None
     quoted, info, options, age = [], [], [], None
@@ -1865,7 +1869,7 @@ def rewind_choose(session_id, rid, choice):
             for i in range(polls):
                 time.sleep(0.25)
                 screen = _pane_text(pane)
-                if REWIND_CONFIRM_MARK not in screen:
+                if not any(m in screen for m in REWIND_CONFIRM_MARKS):
                     done = True
                     break
                 if i == 6:
