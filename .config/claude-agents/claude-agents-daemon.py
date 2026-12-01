@@ -1694,7 +1694,9 @@ def _parse_confirm(screen):
 def _rewind_check_status(session_id, live):
     if not live:
         return "session not live"
-    if live.get("status") not in (None, "idle"):
+    # "waiting" = the TUI is at its prompt awaiting input; the screen checks in
+    # rewind_start still reject busy panes, open menus and dialogs.
+    if live.get("status") not in (None, "idle", "waiting"):
         return f"session is {live.get('status')} - wait until it is idle"
     return None
 
@@ -1729,6 +1731,8 @@ def rewind_start(session_id, line_no):
         ups = len(prompts) - idx  # (current) -> last prompt is 1 Up
         want = _norm(target[2])
         screen = _pane_text(pane)
+        if "Resume this conversation?" in screen:
+            return None, "session is showing the resume dialog - resume it first"
         if _on_rewind_screen(screen) or "to interrupt" in screen:
             return None, "session is busy or already showing a menu"
         box = _input_box_all_text(pane)
