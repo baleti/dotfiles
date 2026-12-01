@@ -2,8 +2,9 @@
 """Known-vulnerability scan of the dependencies of own projects. Reports only:
 nothing is ever updated.
 
-Reads Cargo.lock files, package-lock.json files and Python virtualenvs, asks
-the public OSV database (api.osv.dev; only public package names and versions are
+Reads Cargo.lock files, package-lock.json files and Python virtualenvs here,
+and over ssh the virtualenvs and the Debian packages of the ai1 podman
+containers on host1. Asks the public OSV database (api.osv.dev; only public package names and versions are
 sent) and emails when something appears that has not been reported before.
 
   dependency-vulns.py              scan, email anything new
@@ -11,7 +12,7 @@ sent) and emails when something appears that has not been reported before.
 Full report: ~/.local/share/aur-security-check/deps/report.txt
 Run by check-aur-security.sh.
 """
-import glob, json, os, re, subprocess, sys, urllib.request
+import concurrent.futures, glob, json, os, re, subprocess, sys, urllib.request
 
 HOME = os.path.expanduser("~")
 STATE = f"{HOME}/.local/share/aur-security-check/deps"
@@ -21,6 +22,30 @@ CARGO = [".config/hypr/*/Cargo.lock", ".config/hypr/*/*/Cargo.lock", ".config/ds
          "bin/*/Cargo.lock", "bin/*/*/Cargo.lock", "src/*/Cargo.lock", "src/patched/*/Cargo.lock"]
 NODE = [".local/share/*/package-lock.json", "src/*/package-lock.json", "bin/*/package-lock.json"]
 VENVS = [".venvs/*", ".cache/indexes/venv"]
+SSH_HOST = "host1"
+# Runs on host1: the containers' virtualenvs are host directories mounted into
+# them; their Debian packages live in the image, so ask each running container.
+REMOTE = r"""
+import glob, json, os, re, subprocess
+out = []
+for venv in sorted(glob.glob(os.path.expanduser("~/ai1-native/*venv"))):
+    for m in glob.glob(venv + "/lib/python*/site-packages/*.dist-info/METADATA"):
+        head = open(m, errors="replace").read().split("\n\n")[0]
+        n, v = re.search(r"^Name: (\S+)", head, re.M), re.search(r"^Version: (\S+)", head, re.M)
+        if n and v:
+            out.append(["PyPI", n.group(1), v.group(1), "host1:ai1-native/" + os.path.basename(venv)])
+def run(*a):
+    return subprocess.run(a, capture_output=True, text=True, check=True, timeout=60).stdout
+containers = [l.split(" ", 1) for l in run("podman", "ps", "--format", "{{.Names}} {{.Image}}").splitlines()]
+for name, image in containers:
+    release = run("podman", "exec", name, "sh", "-c", '. /etc/os-release; echo "$ID $VERSION_ID"').split()
+    if release[0] != "debian":
+        continue
+    for line in run("podman", "exec", name, "dpkg-query", "-W", "-f=${source:Package} ${source:Version}\\n").splitlines():
+        pkg, ver = line.split()
+        out.append(["Debian:" + release[1], pkg, ver, "host1:container image " + image.split("/")[-1]])
+print(json.dumps({"containers": len(containers), "packages": out}))
+"""
 ORDER = {"CRITICAL": 0, "HIGH": 1, "MODERATE": 2, "MEDIUM": 2, "unrated": 3, "LOW": 4}
 
 
@@ -57,6 +82,22 @@ def packages():
     return out, sources
 
 
+def remote_packages(out):
+    """Adds the ai1 containers' packages to [out]; returns a problem or None."""
+    try:
+        r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", SSH_HOST, "python3 -"],
+                           input=REMOTE, capture_output=True, text=True, timeout=300)
+        if r.returncode:
+            return r.stderr.strip()[-600:] or f"exit {r.returncode}"
+        data = json.loads(r.stdout)
+        if not data["containers"] or not data["packages"]:
+            return "no running containers or packages found"
+        for eco, name, version, where in data["packages"]:
+            out.setdefault((eco, name, version), set()).add(where)
+    except Exception as e:
+        return repr(e)
+
+
 def api(path, body=None):
     req = urllib.request.Request("https://api.osv.dev/v1/" + path,
                                  data=json.dumps(body).encode() if body else None,
@@ -69,6 +110,7 @@ def scan():
     pk, sources = packages()
     if not sources:
         raise RuntimeError("no lock files or virtualenvs found - the paths may have moved")
+    remote_problem = remote_packages(pk)
     keys = sorted(pk)
     hits = {}
     for i in range(0, len(keys), 500):
@@ -77,27 +119,34 @@ def scan():
         for k, r in zip(part, res["results"]):
             if r.get("vulns"):
                 hits[k] = [v["id"] for v in r["vulns"]]
-    cache, findings = {}, []
+    findings, unfixed = [], 0
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        wanted = sorted({i for ids in hits.values() for i in ids})
+        cache = dict(zip(wanted, pool.map(lambda i: api("vulns/" + i), wanted)))
     for (eco, name, version), ids in hits.items():
         done = set()
         for vid in sorted(ids, key=lambda x: (not x.startswith("GHSA"), x)):   # GHSA entries carry a severity
-            d = cache.get(vid) or cache.setdefault(vid, api("vulns/" + vid))
+            d = cache[vid]
             names = {vid, *d.get("aliases", [])}
             if names & done or d.get("withdrawn"):
                 continue
             done |= names
             fixed, info = [], None
             for a in d.get("affected", []):
-                if a.get("package", {}).get("name", "").lower() != name.lower():
+                p = a.get("package", {})
+                if p.get("name", "").lower() != name.lower() or p.get("ecosystem", eco).split(":")[:2] != eco.split(":"):
                     continue
                 info = info or a.get("database_specific", {}).get("informational")
                 fixed += [e["fixed"] for r in a.get("ranges", []) if r.get("type") != "GIT" for e in r["events"] if "fixed" in e]
+            if eco.startswith("Debian") and not fixed:
+                unfixed += 1      # nothing to do until Debian ships a fix
+                continue
             sev = str(d.get("database_specific", {}).get("severity") or "unrated").upper()
             findings.append({"key": f"{eco}:{name}:{version}:{vid}", "id": vid, "pkg": f"{name} {version} ({eco})",
                              "severity": "unrated" if sev == "UNRATED" else sev, "note": info,
                              "summary": (d.get("summary") or d.get("details", "").split("\n")[0])[:160],
                              "fixed": ", ".join(sorted(set(fixed))[:3]), "projects": sorted(pk[(eco, name, version)])})
-    return findings, len(pk), sources
+    return findings, len(pk), sources, unfixed, remote_problem
 
 
 def render(findings):
@@ -119,20 +168,24 @@ def mail(subject, body):
 def main():
     quiet = "--no-mail" in sys.argv
     os.makedirs(STATE, exist_ok=True)
-    findings, npk, nsrc = scan()
+    findings, npk, nsrc, unfixed, remote_problem = scan()
     seen_file = f"{STATE}/seen.json"
     seen = set(json.load(open(seen_file))) if os.path.exists(seen_file) else set()
     new = [f for f in findings if f["key"] not in seen]
-    summary = f"{npk} packages from {nsrc} lock files/virtualenvs: {len(findings)} findings, {len(new)} new"
+    summary = (f"{npk} packages ({nsrc} local lock files/virtualenvs and the ai1 containers): "
+               f"{len(findings)} findings, {len(new)} new; {unfixed} more in Debian with no fix released yet")
+    if remote_problem:
+        summary += f"\nai1 on host1 was NOT scanned: {remote_problem}"
     open(f"{STATE}/report.txt", "w").write(summary + "\n\n" + render(findings) + "\n")
     print(summary)
     if quiet:
         print(render(findings))
-    elif new:
+    elif new or remote_problem:
         bad = sum(f["severity"] in ("CRITICAL", "HIGH") and not f["note"] for f in new)
-        mail(f"Dependency vulnerabilities: {len(new)} new ({bad} high or critical)",
+        mail(f"Dependency vulnerabilities: {len(new)} new ({bad} high or critical)"
+             + (" - ai1 NOT scanned" if remote_problem else ""),
              f"{summary}.\nNothing was updated.\n\n{render(new)[:15000]}\n\nFull report: {STATE}/report.txt")
-    json.dump(sorted(f["key"] for f in findings), open(seen_file, "w"))
+    json.dump(sorted(seen | {f["key"] for f in findings}), open(seen_file, "w"))
 
 
 try:
