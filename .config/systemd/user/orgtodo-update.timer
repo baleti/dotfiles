@@ -1,0 +1,10 @@
+[Unit]
+Description=Check daily for a reviewed rclone release for Org Todo
+
+[Timer]
+OnCalendar=*-*-* 13,21:00
+Persistent=true
+RandomizedDelaySec=20min
+
+[Install]
+WantedBy=timers.target

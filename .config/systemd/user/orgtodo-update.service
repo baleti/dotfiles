@@ -1,0 +1,8 @@
+[Unit]
+Description=Adopt the security-reviewed rclone release in Org Todo, test, install on the phone
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/src/orgtodo-android/tools/update.sh
+TimeoutStartSec=40min
