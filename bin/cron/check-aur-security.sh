@@ -54,6 +54,13 @@ trap 'on_failure $LINENO' ERR
   python3 /home/user1/bin/cron/aur-pkgbuild-diff.py
 } >>"$LOGFILE" 2>&1
 
+# Known vulnerabilities in own projects' Rust, Python and Node dependencies.
+# Reports only; it emails anything new, and its own failures.
+{
+  echo "=== dependency vulnerability scan ==="
+  /home/user1/bin/cron/dependency-vulns.py
+} >>"$LOGFILE" 2>&1 || true
+
 # whatsmeow (Go library inside ~/bin/wa) is not an AUR package, so it gets its
 # own deterministic prep. Failure here must not stop the AUR review above/below,
 # but it is reported by email after the run (see the end of this script).
