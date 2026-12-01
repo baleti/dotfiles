@@ -3,7 +3,8 @@
 nothing is ever updated.
 
 Reads Cargo.lock files, package-lock.json files and Python virtualenvs here,
-and over ssh the virtualenvs and the Debian packages of the ai1 podman
+the libraries of own Android apps (resolved by Gradle where used, plus the
+Kotlin standard library the others are built with), and over ssh the virtualenvs and the Debian packages of the ai1 podman
 containers on host1. Asks the public OSV database (api.osv.dev; only public package names and versions are
 sent) and emails when something appears that has not been reported before.
 
@@ -22,6 +23,10 @@ CARGO = [".config/hypr/*/Cargo.lock", ".config/hypr/*/*/Cargo.lock", ".config/ds
          "bin/*/Cargo.lock", "bin/*/*/Cargo.lock", "src/*/Cargo.lock", "src/patched/*/Cargo.lock"]
 NODE = [".local/share/*/package-lock.json", "src/*/package-lock.json", "bin/*/package-lock.json"]
 VENVS = [".venvs/*", ".cache/indexes/venv"]
+ANDROID = ["src/*/AndroidManifest.xml", "src/*/app/src/main/AndroidManifest.xml"]
+# Apps built without Gradle bundle this machine's Kotlin standard library.
+KOTLIN_VERSION_FILE = "/usr/share/kotlin/build.txt"
+JAVA_HOME = "/usr/lib/jvm/java-17-openjdk"
 SSH_HOST = "host1"
 # Runs on host1: the containers' virtualenvs are host directories mounted into
 # them; their Debian packages live in the image, so ask each running container.
@@ -82,6 +87,34 @@ def packages():
     return out, sources
 
 
+def android_packages(out):
+    """Adds each Android app's libraries to [out]; returns (apps seen, problem or None)."""
+    apps = sorted({re.sub(r"/(app/src/main/)?AndroidManifest\.xml$", "", m) for m in found(ANDROID)})
+    problems = []
+    for app in apps:
+        where = app.replace(HOME, "~")
+        try:
+            if os.path.exists(f"{app}/gradlew"):
+                task = ":app:dependencies" if os.path.isdir(f"{app}/app") else "dependencies"
+                env = dict(os.environ, JAVA_HOME=JAVA_HOME)
+                cmd = ["./gradlew", "-q", task, "--configuration", "debugRuntimeClasspath"]
+                r = subprocess.run(cmd + ["--offline"], cwd=app, env=env, capture_output=True, text=True, timeout=600)
+                libs = set()
+                for g, a, v, to, constraint in re.findall(
+                        r"--- ([\w.\-]+):([\w.\-]+)(?::(?:\{strictly )?([\w.\-]+)\}?)?(?: -> ([\w.\-]+))?( \(c\))?", r.stdout):
+                    if not constraint and (to or v):
+                        libs.add((f"{g}:{a}", to or v))
+                if r.returncode or not libs:
+                    raise RuntimeError(r.stderr.strip()[-400:] or "Gradle listed no libraries")
+            else:
+                libs = {("org.jetbrains.kotlin:kotlin-stdlib", open(KOTLIN_VERSION_FILE).read().strip().split("-")[0])}
+            for name, version in libs:
+                out.setdefault(("Maven", name, version), set()).add(where)
+        except Exception as e:
+            problems.append(f"{where}: {e}")
+    return len(apps), "; ".join(problems) or (None if apps else "no Android apps found")
+
+
 def remote_packages(out):
     """Adds the ai1 containers' packages to [out]; returns a problem or None."""
     try:
@@ -110,7 +143,10 @@ def scan():
     pk, sources = packages()
     if not sources:
         raise RuntimeError("no lock files or virtualenvs found - the paths may have moved")
-    remote_problem = remote_packages(pk)
+    napps, android_problem = android_packages(pk)
+    ssh_problem = remote_packages(pk)
+    problems = ([f"ai1 on host1 was NOT scanned: {ssh_problem}"] if ssh_problem else []) + \
+        ([f"Android libraries NOT fully scanned: {android_problem}"] if android_problem else [])
     keys = sorted(pk)
     hits = {}
     for i in range(0, len(keys), 500):
@@ -146,7 +182,7 @@ def scan():
                              "severity": "unrated" if sev == "UNRATED" else sev, "note": info,
                              "summary": (d.get("summary") or d.get("details", "").split("\n")[0])[:160],
                              "fixed": ", ".join(sorted(set(fixed))[:3]), "projects": sorted(pk[(eco, name, version)])})
-    return findings, len(pk), sources, unfixed, remote_problem
+    return findings, len(pk), sources, napps, unfixed, problems
 
 
 def render(findings):
@@ -168,22 +204,21 @@ def mail(subject, body):
 def main():
     quiet = "--no-mail" in sys.argv
     os.makedirs(STATE, exist_ok=True)
-    findings, npk, nsrc, unfixed, remote_problem = scan()
+    findings, npk, nsrc, napps, unfixed, problems = scan()
     seen_file = f"{STATE}/seen.json"
     seen = set(json.load(open(seen_file))) if os.path.exists(seen_file) else set()
     new = [f for f in findings if f["key"] not in seen]
-    summary = (f"{npk} packages ({nsrc} local lock files/virtualenvs and the ai1 containers): "
+    summary = (f"{npk} packages ({nsrc} local lock files/virtualenvs, {napps} Android apps and the ai1 containers): "
                f"{len(findings)} findings, {len(new)} new; {unfixed} more in Debian with no fix released yet")
-    if remote_problem:
-        summary += f"\nai1 on host1 was NOT scanned: {remote_problem}"
+    summary += "".join(f"\n{p}" for p in problems)
     open(f"{STATE}/report.txt", "w").write(summary + "\n\n" + render(findings) + "\n")
     print(summary)
     if quiet:
         print(render(findings))
-    elif new or remote_problem:
+    elif new or problems:
         bad = sum(f["severity"] in ("CRITICAL", "HIGH") and not f["note"] for f in new)
         mail(f"Dependency vulnerabilities: {len(new)} new ({bad} high or critical)"
-             + (" - ai1 NOT scanned" if remote_problem else ""),
+             + (" - parts NOT scanned" if problems else ""),
              f"{summary}.\nNothing was updated.\n\n{render(new)[:15000]}\n\nFull report: {STATE}/report.txt")
     json.dump(sorted(seen | {f["key"] for f in findings}), open(seen_file, "w"))
 
