@@ -179,6 +179,7 @@ def scan():
                 continue
             sev = str(d.get("database_specific", {}).get("severity") or "unrated").upper()
             findings.append({"key": f"{eco}:{name}:{version}:{vid}", "id": vid, "pkg": f"{name} {version} ({eco})",
+                             "name": name, "version": version, "eco": eco, "fixed_all": sorted(set(fixed)),
                              "severity": "unrated" if sev == "UNRATED" else sev, "note": info,
                              "summary": (d.get("summary") or d.get("details", "").split("\n")[0])[:160],
                              "fixed": ", ".join(sorted(set(fixed))[:3]), "projects": sorted(pk[(eco, name, version)])})
@@ -223,13 +224,14 @@ def main():
     json.dump(sorted(seen | {f["key"] for f in findings}), open(seen_file, "w"))
 
 
-try:
-    main()
-except Exception as e:
-    print(f"dependency scan failed: {e!r}", file=sys.stderr)
-    if "--no-mail" not in sys.argv:
-        try:
-            mail("Dependency vulnerability scan FAILED", f"{e!r}\nProjects were NOT scanned this cycle.")
-        except Exception as m:
-            print(f"could not send the failure email: {m!r}", file=sys.stderr)
-    sys.exit(1)
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        print(f"dependency scan failed: {e!r}", file=sys.stderr)
+        if "--no-mail" not in sys.argv:
+            try:
+                mail("Dependency vulnerability scan FAILED", f"{e!r}\nProjects were NOT scanned this cycle.")
+            except Exception as m:
+                print(f"could not send the failure email: {m!r}", file=sys.stderr)
+        sys.exit(1)

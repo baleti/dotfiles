@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly fixes for known-vulnerable dependencies (night, services restart briefly)
+
+[Timer]
+OnCalendar=Wed *-*-* 03:40
+Persistent=true
+RandomizedDelaySec=20min
+
+[Install]
+WantedBy=timers.target

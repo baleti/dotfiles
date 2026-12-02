@@ -1,0 +1,8 @@
+[Unit]
+Description=Fix known-vulnerable Python and Debian packages in our services (backup, test, roll back on failure)
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/bin/cron/dependency-fix.py
+TimeoutStartSec=3h
