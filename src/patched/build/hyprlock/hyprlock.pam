@@ -1,0 +1,10 @@
+#%PAM-1.0
+# hyprlock: Nitrokey first (PIN + touch, same as sudo), account password as fallback.
+# Faillock-throttled like system-auth.
+auth       required                    pam_faillock.so      preauth
+auth       sufficient                  pam_u2f.so           authfile=/etc/Nitrokey/u2f_keys cue prompt
+auth       [success=done default=ignore] pam_unix.so        try_first_pass nullok
+auth       [default=die]               pam_faillock.so      authfail
+auth       required                    pam_deny.so
+
+account    include                     system-auth

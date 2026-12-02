@@ -1,4 +1,5 @@
 /zathura/
+/hyprlock/
 /build/*/src/
 /build/*/pkg/
 *.pkg.tar.zst

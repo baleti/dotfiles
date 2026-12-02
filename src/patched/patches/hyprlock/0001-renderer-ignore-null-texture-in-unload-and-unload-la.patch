@@ -1,0 +1,91 @@
+From c8892e05f98f2f1aa27e4fb8153edbdc598dbb36 Mon Sep 17 00:00:00 2001
+From: Selby Mashiki <252664188+Kolgrim33@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 15:48:57 +0200
+Subject: [PATCH] renderer: ignore null texture in unload() and unload
+ labels/images by resourceID (#1105)
+
+When a widget has not been drawn yet after configure(), its asset
+pointer is still nullptr while its resourceID is already tracked in
+CAsyncResourceManager::m_assets. Calling unload(nullptr) matched the
+first unrelated in-flight m_assets entry (whose texture is also nullptr)
+and erased it, leaving that widget stuck pending or causing bogus
+screencopyToTexture errors.
+
+Guard CAsyncResourceManager::unload() against nullptr textures, and have
+CLabel and CImage release their previous asset via unloadById(resourceID)
+so the widget's own initial resource is also properly released even if
+draw() never ran.
+
+Fixes #1104
+
+(cherry picked from commit c19f5bb692149fc1892e30f1b6b089e4d66f51c6)
+---
+ src/renderer/AsyncResourceManager.cpp | 3 +++
+ src/renderer/widgets/Image.cpp        | 7 ++++---
+ src/renderer/widgets/Label.cpp        | 7 ++++---
+ 3 files changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/src/renderer/AsyncResourceManager.cpp b/src/renderer/AsyncResourceManager.cpp
+index 9e9e789..8d76512 100644
+--- a/src/renderer/AsyncResourceManager.cpp
++++ b/src/renderer/AsyncResourceManager.cpp
+@@ -196,6 +196,9 @@ bool CAsyncResourceManager::checkIdPresent(ResourceID id) {
+ }
+ 
+ void CAsyncResourceManager::unload(ASP<CTexture> texture) {
++    if (!texture)
++        return;
++
+     auto preload = std::ranges::find_if(m_assets, [texture](const auto& a) { return a.second.texture == texture; });
+     if (preload == m_assets.end())
+         return;
+diff --git a/src/renderer/widgets/Image.cpp b/src/renderer/widgets/Image.cpp
+index ded6d4c..23a65db 100644
+--- a/src/renderer/widgets/Image.cpp
++++ b/src/renderer/widgets/Image.cpp
+@@ -126,8 +126,8 @@ void CImage::reset() {
+ 
+     imageFB.destroyBuffer();
+ 
+-    if (asset && reloadTime > -1) // Don't unload asset if it's a static image
+-        g_asyncResourceManager->unload(asset);
++    if (resourceID != 0 && reloadTime > -1) // Don't unload asset if it's a static image
++        g_asyncResourceManager->unloadById(resourceID);
+ 
+     asset             = nullptr;
+     m_pendingResource = false;
+@@ -218,7 +218,8 @@ void CImage::onAssetUpdate(ResourceID id, ASP<CTexture> newAsset) {
+         g_asyncResourceManager->unload(newAsset);
+         Log::logger->log(Log::ERR, "New image asset has an invalid texture!");
+     } else {
+-        g_asyncResourceManager->unload(asset);
++        if (resourceID != 0)
++            g_asyncResourceManager->unloadById(resourceID);
+         imageFB.destroyBuffer();
+ 
+         asset       = newAsset;
+diff --git a/src/renderer/widgets/Label.cpp b/src/renderer/widgets/Label.cpp
+index 1df4eb4..bdc7dd8 100644
+--- a/src/renderer/widgets/Label.cpp
++++ b/src/renderer/widgets/Label.cpp
+@@ -119,8 +119,8 @@ void CLabel::reset() {
+     if (g_pHyprlock->isTerminating())
+         return;
+ 
+-    if (asset)
+-        g_asyncResourceManager->unload(asset);
++    if (resourceID != 0)
++        g_asyncResourceManager->unloadById(resourceID);
+ 
+     asset             = nullptr;
+     m_pendingResource = false;
+@@ -163,7 +163,8 @@ void CLabel::onAssetUpdate(ResourceID id, ASP<CTexture> newAsset) {
+         Log::logger->log(Log::ERR, "New image asset has an invalid texture!");
+     } else {
+         // new asset is ready :D
+-        g_asyncResourceManager->unload(asset);
++        if (resourceID != 0)
++            g_asyncResourceManager->unloadById(resourceID);
+         asset        = newAsset;
+         resourceID   = id;
+         updateShadow = true;

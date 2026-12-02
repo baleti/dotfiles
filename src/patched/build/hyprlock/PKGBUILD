@@ -1,0 +1,39 @@
+# Local build of hyprlock from ~/src/patched/hyprlock (branch `local` = upstream tag + our patches).
+# Generated/maintained by ~/src/patched/bin/patched-sync; do not publish.
+pkgname=hyprlock-local
+_upstream=hyprlock
+pkgver=0.9.7.r1.gc8892e0
+pkgrel=1
+pkgdesc="Hyprland's GPU-accelerated screen locking utility (locally patched build)"
+url="https://github.com/hyprwm/hyprlock"
+arch=('x86_64')
+license=('BSD-3-Clause')
+depends=('cairo' 'gcc-libs' 'glibc' 'hyprgraphics' 'hyprlang' 'hyprutils' 'libdrm' 'libglvnd'
+         'libxkbcommon' 'mesa' 'pam' 'pango' 'sdbus-cpp' 'wayland')
+makedepends=('git' 'cmake' 'hyprwayland-scanner' 'wayland-protocols')
+backup=('etc/pam.d/hyprlock')
+provides=("hyprlock=${pkgver%%.r*}")
+conflicts=('hyprlock')
+# hyprlock.pam = our /etc/pam.d/hyprlock (Nitrokey U2F first), shipped instead of upstream's so the
+# package swap can never put the plain `include login` file back.
+source=("${_upstream}::git+file://${HOME}/src/patched/hyprlock#branch=local" "hyprlock.pam")
+sha512sums=('SKIP' 'SKIP')
+
+pkgver() {
+	cd "${_upstream}"
+	# <upstream tag without v>.r<commits of our patches>.g<hash>
+	git describe --long --tags | sed 's/^v//; s/^\([^-]*\)-\([0-9]*\)-g\(.*\)/\1.r\2.g\3/'
+}
+
+build() {
+	cd "${_upstream}"
+	cmake -B build -S . -W no-dev -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+	cmake --build build
+}
+
+package() {
+	cd "${_upstream}"
+	DESTDIR="${pkgdir}" cmake --install build
+	install -Dm 644 "${srcdir}/hyprlock.pam" "${pkgdir}/etc/pam.d/hyprlock"
+	install -Dm 644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
