@@ -1,0 +1,16 @@
+[Unit]
+Description=Update Codex CLI to the latest stable release
+Documentation=https://learn.chatgpt.com/docs/cli
+
+[Service]
+Type=oneshot
+Environment=CODEX_NON_INTERACTIVE=1
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+RuntimeDirectory=codex-update
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 120 --output %t/codex-update/install.sh https://chatgpt.com/codex/install.sh
+ExecStart=/bin/sh %t/codex-update/install.sh
+TimeoutStartSec=15min
+StandardInput=null
+UMask=0077
+

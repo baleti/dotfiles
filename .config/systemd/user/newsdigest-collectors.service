@@ -1,0 +1,11 @@
+[Unit]
+Description=Run News Digest activity collectors (machine, github, reddit)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/src/newsdigest-android/server/collectors
+# Stdlib-only scripts (github_activity.py also shells out to `gh`) - no
+# need for the server's own venv here, just a plain interpreter.
+ExecStart=/usr/bin/python3 machine_activity.py
+ExecStart=/usr/bin/python3 github_activity.py
+ExecStart=/usr/bin/python3 reddit_activity.py

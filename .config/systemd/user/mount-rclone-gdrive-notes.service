@@ -1,0 +1,16 @@
+[Service]
+Type=notify
+RestartSec=5
+SuccessExitStatus=143
+ExecStart = /usr/bin/rclone mount notes: /home/user1/notes \
+--umask 077 \
+--vfs-cache-mode full \
+--vfs-cache-max-age 8760h \
+--vfs-cache-max-size 5G \
+# --log-file /home/user1/.config/rclone/notes.log
+
+ExecStop = fusermount -uz /home/user1/notes
+Restart = on-failure
+
+[Install]
+WantedBy = default.target

@@ -1,0 +1,14 @@
+[Unit]
+After = mount-rclone-gdrive.service
+After = default.target
+
+StartLimitIntervalSec=500
+StartLimitBurst=20
+
+[Service]
+Type=simple
+ExecStart = restic mount /home/user1/backup-restic-host2 --repo rclone:gdrive:backups/host2-restic --password-file /home/user1/.config/restic/password-file-host2 &
+RestartSec=5
+
+[Install]
+WantedBy = default.target

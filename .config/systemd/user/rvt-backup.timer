@@ -1,0 +1,8 @@
+[Unit]
+Description=daily rvt snapshots
+[Timer]
+OnCalendar=*-*-* 03:40:00
+Persistent=true
+RandomizedDelaySec=10min
+[Install]
+WantedBy=timers.target

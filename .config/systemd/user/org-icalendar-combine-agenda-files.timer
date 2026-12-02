@@ -1,0 +1,6 @@
+[Timer]
+OnBootSec=13min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=default.target

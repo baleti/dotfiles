@@ -1,0 +1,7 @@
+[Unit]
+Description=writer-goal status snapshot timer
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=30min
+[Install]
+WantedBy=timers.target

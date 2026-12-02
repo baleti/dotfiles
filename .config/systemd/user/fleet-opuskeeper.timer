@@ -1,0 +1,7 @@
+[Unit]
+Description=opus keeper timer
+[Timer]
+OnBootSec=120
+OnUnitActiveSec=10min
+[Install]
+WantedBy=timers.target

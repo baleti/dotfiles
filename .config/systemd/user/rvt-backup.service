@@ -1,0 +1,9 @@
+[Unit]
+Description=rvt snapshots to host1
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/rvt-backup/backup.sh
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=10
+IOWeight=10

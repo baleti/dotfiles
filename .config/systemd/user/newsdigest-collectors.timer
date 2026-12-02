@@ -1,0 +1,11 @@
+[Unit]
+Description=Run News Digest activity collectors every 30 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+RandomizedDelaySec=90
+Persistent=true
+
+[Install]
+WantedBy=timers.target

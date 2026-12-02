@@ -1,0 +1,23 @@
+[Unit]
+Requires=mount-rclone-gdrive-notes.service
+
+[Service]
+Type=oneshot
+# https://unix.stackexchange.com/a/139369
+# https://superuser.com/a/188247
+# only run the rest if any of the files in org-files directory is newer than the exported org-agenda
+ExecStart=/usr/bin/sh -c "shopt -s globstar dotglob; for f in /home/user1/notes/**/*; do [[ $f -nt /home/user1/notes/org-agenda.ics ]] && exit 0; done && exit 1"
+ExecStart=emacsclient -e '(org-icalendar-combine-agenda-files)'
+# notes/org-agenda.org: "Export to other calendar clients"
+ExecStart=/usr/bin/sh -c "sed 's/VTODO/VEVENT/g' /home/user1/notes/org-agenda.ics > /home/user1/notes/org-agenda-temp.ics"
+ExecStart=/usr/bin/sh -c "cat /home/user1/notes/org-agenda-temp.ics | sed '/BEGIN:VEVENT/q' | sed '$d' > /home/user1/notes/org-agenda.ics"
+# https://unix.stackexchange.com/questions/749412/double-match-substitute-pattern-on-subsequent-line-if-prevous-line-matches-ano?noredirect=1#comment1425623_749412
+ExecStart=/usr/bin/sh -c "sed 'H;/BEGIN:VEVENT/h;/END:VEVENT/!d;x;/DTSTART:'\"$(date +%%Y%%m%%dT%%H%%M)\"'/s/VEVENT/VTODO/g' /home/user1/notes/org-agenda-temp.ics >> /home/user1/notes/org-agenda.ics"
+ExecStart=/usr/bin/sh -c "tac /home/user1/notes/org-agenda-temp.ics | sed '/END:VEVENT/q' | tac | sed '1d' >> /home/user1/notes/org-agenda.ics"
+ExecStart=rm /home/user1/notes/org-agenda-temp.ics
+
+ExecStart=calcurse --purge
+ExecStart=calcurse --import /home/user1/notes/org-agenda.ics
+
+[Install]
+WantedBy=default.target

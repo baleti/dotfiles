@@ -1,0 +1,10 @@
+[Unit]
+Description=ai1 full GPU test every night
+
+[Timer]
+OnCalendar=*-*-* 04:20
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

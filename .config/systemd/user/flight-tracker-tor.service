@@ -1,0 +1,11 @@
+[Unit]
+Description=Dedicated Tor instance for the flight price tracker (SOCKS on 127.0.0.1:9151)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tor -f /home/user1/.local/share/flight-price-tracker/torrc
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

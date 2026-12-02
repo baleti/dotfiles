@@ -1,0 +1,18 @@
+[Unit]
+Description=Reddit architecture engagement, once daily at a random time (07:00-21:00)
+
+[Timer]
+# Karma goal (30 karma, r/unixporn post) hit 2026-09-05 - dropped from 3x/day.
+# Briefly throttled further to once every 2 days via a run.sh stamp-file check;
+# reverted 2026-09-09 back to once daily, which is what OnCalendar+RandomizedDelaySec
+# already give natively (fires once per calendar day, at a random point in the
+# 07:00-21:00 window - RandomizedDelaySec covers the full 14h span). run.sh no
+# longer throttles further. Deliberately not Persistent: a run missed while the
+# machine was off should just be skipped, not fire off-hours the moment it wakes up.
+OnCalendar=*-*-* 07:00:00
+RandomizedDelaySec=50400
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

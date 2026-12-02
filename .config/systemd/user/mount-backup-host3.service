@@ -1,0 +1,12 @@
+[Unit]
+After = default.target
+# StartLimitIntervalSec=500
+# StartLimitBurst=20
+
+[Service]
+Type=simple
+ExecStart = restic mount --no-lock /mnt/backup-restic-host3 --repo rclone:gdrive:backups/host3-restic --password-file /home/user1/.config/restic/password-file-host3 &
+RestartSec=5
+
+[Install]
+WantedBy = default.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=ai1 nightly full test: a real Chatterbox synthesis on a GPU (throwaway container)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ai1-watch --gpu-test
+Nice=10
+TimeoutStartSec=20min

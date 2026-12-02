@@ -1,0 +1,9 @@
+[Unit]
+Description=Collect UK hiring-cycle and housing-demand signals, have an agent review them, and email baleti (alert or fortnightly digest)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/user1/.local/share/market-signals/signals.py
+StandardOutput=append:/home/user1/.local/share/market-signals/run.log
+StandardError=append:/home/user1/.local/share/market-signals/run.log
+TimeoutStartSec=900

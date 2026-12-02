@@ -1,0 +1,12 @@
+[Unit]
+Description=Generate a daily News Digest via Claude Code
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.config/newsdigest/generate-digest.sh
+TimeoutStartSec=1800
+Nice=10
+
+[Install]
+WantedBy=default.target

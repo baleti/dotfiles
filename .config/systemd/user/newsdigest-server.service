@@ -1,0 +1,17 @@
+[Unit]
+Description=News Digest feed + agent-chat server (WireGuard-only)
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=NEWSDIGEST_BIND_HOST=10.10.0.2
+Environment=NEWSDIGEST_ALLOWED_SUBNET=10.10.0.0/24
+Environment=NEWSDIGEST_SOURCES_CONFIG=%h/.config/newsdigest/sources.json
+Environment=NEWSDIGEST_CLAUDE_AGENTS_URL=http://10.10.0.2:8790
+WorkingDirectory=%h/src/newsdigest-android/server
+ExecStart=%h/.venvs/newsdigest-server/bin/python3 server.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

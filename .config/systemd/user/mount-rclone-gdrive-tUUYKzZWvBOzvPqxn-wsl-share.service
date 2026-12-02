@@ -1,0 +1,14 @@
+[Service]
+Type=notify
+RestartSec=5
+ExecStart = rclone mount wsl-share: /home/user1/share/wsl \
+--umask 077 \
+--vfs-cache-mode full \
+--vfs-cache-max-age 8760h \
+--vfs-cache-max-size 1G
+
+ExecStop = fusermount -uz /home/user1/share/wsl
+Restart = on-failure
+
+[Install]
+WantedBy = default.target

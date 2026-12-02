@@ -1,0 +1,8 @@
+[Unit]
+Description=fleet supervision timer: fleet-memguard
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=20s
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

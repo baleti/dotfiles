@@ -1,0 +1,13 @@
+[Unit]
+Description=Log current Ryanair/Wizz Air prices for tracked flights (STN/GDN, LTN/GDN)
+After=flight-tracker-tor.service
+Wants=flight-tracker-tor.service
+
+[Service]
+Type=oneshot
+ExecStart=/home/user1/bin/cron/check-flight-prices.sh
+StandardOutput=append:/home/user1/.local/share/flight-price-tracker/logs/cron.log
+StandardError=append:/home/user1/.local/share/flight-price-tracker/logs/cron.log
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Email the weekly flight price tracker report
+
+[Service]
+Type=oneshot
+ExecStart=/home/user1/.local/share/flight-price-tracker/send_weekly_report.sh
+StandardOutput=append:/home/user1/.local/share/flight-price-tracker/logs/cron.log
+StandardError=append:/home/user1/.local/share/flight-price-tracker/logs/cron.log
+
+[Install]
+WantedBy=default.target

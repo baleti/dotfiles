@@ -7,6 +7,11 @@ Policy (it never "chases latest"):
   - torch, CUDA, onnx, numpy and the speech/ML stack are protected (a Pascal GPU and compiled wheels make
     upgrades there a human decision): they are pinned by a constraints file, so pip refuses any change that
     would need them to move, and they stay in the report;
+  - the ai1 stack is also tested with a real Chatterbox synthesis on a GPU (and an arch check for Pascal cards);
+  - packages Chatterbox pins exactly (transformers, diffusers, gradio, torch ...) are moved by a LADDER, least to most
+    disruptive: each fixed release in turn, smallest first, tested after every step, rolled back at the first failure;
+    when a step fails or nothing safe exists you get an email, and what already passed stays;
+  - a newer chatterbox-tts is installed only after the review marker from check-aur-security.sh says CLEAN;
   - every environment is backed up first, changed, restarted, health-checked, and rolled back on any failure;
   - the ai1 container image is rebuilt (fresh Debian packages) when Debian published fixes for it.
 Result: one email when anything changed, failed or was skipped for a reason worth knowing.
@@ -133,6 +138,19 @@ def pip_install(py, where, pins, cfile, dry):
                where, timeout=1800)
 
 
+def gpu_test():
+    """A real Chatterbox synthesis on a GPU, run on host1. ("pass"|"fail"|"busy", detail)"""
+    for attempt in range(4):
+        r = run("~/.local/bin/ai1-watch --gpu-test", "host1", timeout=1200)
+        line = (r.stdout.strip().splitlines() or [""])[-1]
+        state = line.split(" ", 1)[0]
+        if state == "busy" and attempt < 3:
+            time.sleep(300)
+            continue
+        return ("pass" if state == "pass" else "busy" if state == "busy" else "fail"), line[:400]
+    return "busy", "GPUs stayed busy"
+
+
 def health_ok(e, tries=18):
     if not e["health"]:
         return True
@@ -214,6 +232,10 @@ def fix_env(name, e, findings, plan_only):
                 raise RuntimeError("service did not become healthy")
             if not journal_clean(e, since):
                 raise RuntimeError("errors in the service log after the restart")
+            if name == "ai1":
+                state, detail = gpu_test()
+                if state == "fail":
+                    raise RuntimeError("GPU test failed: " + detail)
             ok = True
         except Exception as ex:
             run(f"rm -rf {venv} && mv {venv}.bak {venv}", where, timeout=3600, check=True)
@@ -237,6 +259,129 @@ def fix_env(name, e, findings, plan_only):
             report["upgraded"] = [f"{p} {v[0]} -> {v[1]}" for p, v in chosen.items()]
             run(f"rm -rf {venv}.bak", where)
             return report
+    return report
+
+
+# ---------------------------------------------------------------- pinned packages: the ladder
+PURE = {"transformers", "diffusers", "gradio", "gradio-client", "safetensors", "huggingface-hub", "tokenizers"}
+TORCH_INDEX = "https://download.pytorch.org/whl/cu126"      # CUDA 12.6 builds still include Pascal kernels
+TORCH_FAMILY = re.compile(r"^(torch|torchaudio|triton|nvidia-)", re.I)
+AI1 = ENVS["ai1"]
+
+
+def step_constraints(py, free):
+    """Pin every protected package except the ones this step is allowed to move."""
+    out = run(f"{py} -m pip list --format=json --disable-pip-version-check", "host1", check=True).stdout
+    lines = [f"{p['name']}=={p['version']}" for p in json.loads(out)
+             if PROTECTED.match(p["name"]) and not free(p["name"])]
+    lines.append("setuptools<81")
+    return "\n".join(lines)
+
+
+def ai1_step(label, pip_args, free):
+    """Install, restart, test; roll back on any failure. Returns (ok, reason)."""
+    py, venv = AI1["venv"] + "/bin/python", AI1["venv"]
+    cfile = "/tmp/dependency-fix-ladder.constraints"
+    run(f"cat > {cfile} <<'EOF'\n{step_constraints(py, free)}\nEOF", "host1", check=True)
+    before = pip_check(py, "host1")
+    since = time.strftime("%Y-%m-%d %H:%M:%S")
+    run(f"rm -rf {venv}.bak && cp -a {venv} {venv}.bak", "host1", timeout=3600, check=True)
+    reason = None
+    try:
+        r = run(f"{py} -m pip install --no-input --disable-pip-version-check -c {cfile} {pip_args} 2>&1", "host1", timeout=3600)
+        if r.returncode:
+            raise RuntimeError("pip failed: " + r.stdout.strip()[-250:])
+        # the old chatterbox pins are expected to complain now; anything else is not
+        new = {l for l in pip_check(py, "host1") - before if not l.startswith("chatterbox-tts ")}
+        if new:
+            raise RuntimeError("new dependency conflicts: " + "; ".join(sorted(new))[:250])
+        restart(AI1)
+        if not health_ok(AI1):
+            raise RuntimeError("service did not become healthy")
+        if not journal_clean(AI1, since):
+            raise RuntimeError("errors in the service log after the restart")
+        state, detail = gpu_test()
+        if state == "fail":
+            raise RuntimeError("GPU test failed: " + detail)
+        run(f"rm -rf {venv}.bak", "host1")
+        return True, ("GPUs were busy so the Chatterbox test was skipped" if state == "busy" else None)
+    except Exception as ex:
+        reason = str(ex)
+        run(f"rm -rf {venv} && mv {venv}.bak {venv}", "host1", timeout=3600, check=True)
+        try:
+            restart(AI1)
+            if not health_ok(AI1):
+                reason += "; AFTER ROLLBACK the service is still not healthy: look at it by hand"
+        except Exception as ex2:
+            reason += f"; rollback restart failed: {ex2}"
+        return False, reason
+
+
+def fix_ladder(findings, plan_only):
+    report = {"env": "ai1 pinned packages", "upgraded": [], "skipped": [], "failed": [], "rolled_back": False}
+    by = {}
+    for f in findings:
+        if f["eco"] == "PyPI" and AI1["label"] in f["projects"] and PROTECTED.match(f["name"]):
+            by.setdefault(f["name"], []).append(f)
+    work = []
+    for pkg, fs in sorted(by.items()):
+        key, cur = pkg.lower(), fs[0]["version"]
+        if key not in PURE and key != "torch":
+            report["skipped"].append((pkg, f"{cur}: part of the CUDA/model stack, needs a human ({len(fs)} findings)"))
+            continue
+        cands = sorted({x for f in fs for x in f["fixed_all"] if vless(cur, x)}, key=vkey)
+        if key == "torch":
+            cands = [c for c in cands if c.split(".")[:2] in (["2", "7"], ["2", "8"], ["2", "9"])]
+        aged = [c for c in cands if (age_days(pkg, c) or 0) >= MIN_AGE_DAYS]
+        if not aged:
+            report["skipped"].append((pkg, f"{cur}: no fixed release that is old enough" + (" and has a Pascal-capable CUDA 12.6 build" if key == "torch" else "")))
+            continue
+        work.append((pkg, cur, aged))
+    if plan_only:
+        report["upgraded"] = [f"{p} {c}: would try {', '.join(v)} in that order (planned)" for p, c, v in work]
+        return report
+    for pkg, cur, cands in work:
+        key = pkg.lower()
+        for ver in cands:
+            if key == "torch":
+                args = f"'torch=={ver}' 'torchaudio=={ver}' --index-url {TORCH_INDEX} --extra-index-url https://pypi.org/simple"
+                ok, why = ai1_step(f"{pkg} {ver}", args, lambda n: bool(TORCH_FAMILY.match(n)))
+            else:
+                ok, why = ai1_step(f"{pkg} {ver}", f"'{pkg}=={ver}'", lambda n, k=key: n.lower() == k)
+            if ok:
+                report["upgraded"].append(f"{pkg} {cur} -> {ver}" + (f" ({why})" if why else ""))
+                cur = ver
+            else:
+                report["failed"].append(f"{pkg} {cur} -> {ver} was rolled back: {why}")
+                report["rolled_back"] = True
+                break
+    return report
+
+
+# ---------------------------------------------------------------- a new chatterbox-tts
+CB_MARKER = f"{HOME}/.local/share/aur-security-check/chatterbox/reviewed-ok"
+
+
+def fix_chatterbox(plan_only):
+    report = {"env": "chatterbox-tts", "upgraded": [], "skipped": [], "failed": [], "rolled_back": False}
+    try:
+        want = open(CB_MARKER).read().strip()
+    except Exception:
+        return report
+    py = AI1["venv"] + "/bin/python"
+    have = run(f"{py} -m pip show chatterbox-tts 2>/dev/null | sed -n 's/^Version: //p'", "host1").stdout.strip()
+    if not want or not have or not vless(have, want):
+        return report
+    if plan_only:
+        report["upgraded"] = [f"chatterbox-tts {have} -> {want} (reviewed; planned)"]
+        return report
+    ok, why = ai1_step(f"chatterbox-tts {want}", f"'chatterbox-tts=={want}'", lambda n: True)
+    if ok:
+        report["upgraded"].append(f"chatterbox-tts {have} -> {want}, with whatever its new requirements pulled in"
+                                  + (f" ({why})" if why else ""))
+    else:
+        report["failed"].append(f"chatterbox-tts {have} -> {want} was rolled back: {why}")
+        report["rolled_back"] = True
     return report
 
 
@@ -324,6 +469,12 @@ def main():
             reports.append(fix_env(name, e, findings, plan_only))
         except Exception as ex:
             reports.append({"env": name, "upgraded": [], "skipped": [], "failed": [f"could not run: {ex}"], "rolled_back": False})
+    if not only or only == "ai1":
+        for fn in (lambda: fix_chatterbox(plan_only), lambda: fix_ladder(findings, plan_only)):
+            try:
+                reports.insert(0 if fn is not None and not reports else len(reports), fn())
+            except Exception as ex:
+                reports.append({"env": "ai1 extra", "upgraded": [], "skipped": [], "failed": [f"could not run: {ex}"], "rolled_back": False})
     if not only or only == "image":
         try:
             reports.append(fix_image(findings, plan_only))

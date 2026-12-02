@@ -1,0 +1,11 @@
+[Unit]
+Description=LinkedIn engagement, real cadence every 2 days (timer fires daily, run.sh gates via .last_run_date - see CLAUDE.md "Cadence")
+
+[Timer]
+OnCalendar=*-*-* 10:00:00
+RandomizedDelaySec=32400
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

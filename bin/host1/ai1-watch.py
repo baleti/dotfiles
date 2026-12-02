@@ -2,6 +2,7 @@
 """ai1 watch: runs on host1. Regression tests every hour, advisories and "is it up to date" every day.
 
   ai1-watch --test      the hourly regression test (services, GPUs, a real speech synthesis in a throwaway container)
+  ai1-watch --gpu-test  a real Chatterbox synthesis on a GPU in a throwaway container (about a minute; not hourly)
   ai1-watch --daily     known vulnerabilities in the Python environment, newer releases, fixable Debian packages
   ai1-watch --status    JSON of the last results (host3 reads this over ssh and sends the emails)
 
@@ -116,6 +117,66 @@ def cmd_test():
     sys.exit(0 if ok else 1)
 
 
+# ------------------------------------------------------------------ the full test: Chatterbox on a GPU
+GPU_SCRIPT = r'''
+import json, sys, time, torch
+t0 = time.time()
+need = 4.8e9
+dev = next((f"cuda:{i}" for i in range(torch.cuda.device_count()) if torch.cuda.mem_get_info(i)[0] > need), None)
+arch = torch.cuda.get_arch_list()
+# A GTX 1060 is sm_61. Its binary is compatible with sm_60 kernels (the stock torch 2.6 cu124 build has sm_60 and no
+# sm_61 entry), so either one, or PTX for 6.x, means it can run. Builds that drop both are the real danger.
+pascal = [a for a in arch if a in ("sm_60", "sm_61", "compute_60", "compute_61")]
+out = {"torch": torch.__version__, "arch": arch, "pascal_ok": bool(pascal)}
+if dev is None:
+    out["busy"] = True; print(json.dumps(out)); sys.exit(3)
+import numpy as np
+from chatterbox.tts import ChatterboxTTS
+from huggingface_hub import snapshot_download
+ckpt = snapshot_download(repo_id="ResembleAI/chatterbox", allow_patterns=["*.safetensors", "*.json", "*.txt"], local_files_only=True)
+m = ChatterboxTTS.from_local(ckpt, dev)
+m.prepare_conditionals("/ai1/models/tts-stt-cache/chatterbox-voices/af_alloy.wav", exaggeration=0.5)
+wav = m.generate("This is a regression test of the speech service.").squeeze().cpu().numpy()
+secs = len(wav) / m.sr
+assert out["pascal_ok"], f"this torch build has no kernels for Pascal GPUs (has {arch})"
+assert secs > 1.0 and np.isfinite(wav).all() and float(np.sqrt((wav ** 2).mean())) > 0.01, f"bad audio: {secs:.1f}s"
+out.update(device=dev, audio_seconds=round(secs, 1), seconds=round(time.time() - t0, 1), ok=True)
+print(json.dumps(out))
+'''
+
+
+def quadlet_args():
+    """podman run arguments that give a throwaway container the same GPU access as the real service."""
+    args = ["--rm", "--read-only", "--tmpfs", "/tmp", "--cap-drop=ALL", "--security-opt", "no-new-privileges", "--userns=keep-id",
+            "--memory=12g", "--memory-swap=12g", "--workdir", "/ai1/src/tts-stt-server"]
+    for line in open(f"{HOME}/.config/containers/systemd/ai1-tts-stt.container"):
+        line = line.strip()
+        if line.startswith("AddDevice="):
+            args += ["--device", line.split("=", 1)[1]]
+        elif line.startswith("Volume="):
+            args += ["-v", line.split("=", 1)[1].replace(":rw", ":ro")]
+        elif line.startswith("Environment=") and not line.split("=", 1)[1].startswith(("TTS_STT_", "GPU_MANAGER_URL")):
+            args += ["-e", line.split("=", 1)[1]]
+    return args
+
+
+def cmd_gpu_test():
+    args = " ".join(f"'{a}'" for a in quadlet_args())
+    rc, out = sh(f"nice -n 19 podman run {args} {IMAGE} /ai1/venv/bin/python -c '{GPU_SCRIPT.replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}' 2>&1", 900)
+    line = next((l for l in reversed(out.splitlines()) if l.startswith("{")), "")
+    try:
+        res = json.loads(line)
+    except Exception:
+        res = {}
+    state = "pass" if rc == 0 and res.get("ok") else "busy" if rc == 3 else "fail"
+    detail = res if res else {"output": out[-500:]}
+    if state == "fail" and not res:
+        detail["error"] = out.strip().splitlines()[-1][:300] if out.strip() else "no output"
+    record("gpu", {"t": time.strftime("%F %T"), "epoch": int(time.time()), "state": state, "detail": detail}, keep=60)
+    print(state, json.dumps(detail)[:400])
+    sys.exit(0 if state in ("pass", "busy") else 1)
+
+
 # ------------------------------------------------------------------ daily: advisories and "is it current"
 def api(path, body=None):
     req = urllib.request.Request("https://api.osv.dev/v1/" + path, data=json.dumps(body).encode() if body else None,
@@ -188,7 +249,7 @@ def cmd_daily():
 
 
 def cmd_status():
-    t, d = last("test"), last("daily")
+    t, d, g = last("test"), last("daily"), last("gpu")
     hist = []
     try:
         hist = [json.loads(l) for l in open(f"{STATE}/test.jsonl").read().strip().splitlines()[-24:]]
@@ -200,9 +261,9 @@ def cmd_status():
             break
         fails += 1
     print(json.dumps({"now": int(time.time()), "test": t, "consecutive_failures": fails, "failures_24h": sum(1 for h in hist if not h["ok"]),
-                      "runs_24h": len(hist), "daily": d}))
+                      "runs_24h": len(hist), "daily": d, "gpu": g}))
 
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
-    {"--test": cmd_test, "--daily": cmd_daily, "--status": cmd_status}.get(mode, lambda: print(__doc__))()
+    {"--test": cmd_test, "--daily": cmd_daily, "--status": cmd_status, "--gpu-test": cmd_gpu_test}.get(mode, lambda: print(__doc__))()

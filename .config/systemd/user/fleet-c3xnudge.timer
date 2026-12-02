@@ -1,0 +1,8 @@
+[Unit]
+Description=fleet supervision timer: fleet-c3xnudge
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=3min
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

@@ -61,6 +61,12 @@ else:
         mail("ai1 regression test passes again", f"All checks passed at {t['t']}.")
         st["alerted_at"] = 0
 
+# --- the nightly GPU test (a real Chatterbox synthesis)
+g = d.get("gpu")
+if g and g["state"] == "fail" and st.get("gpu_alert") != g["epoch"]:
+    mail("ai1 nightly GPU test FAILED (Chatterbox)", f"At {g['t']}: {json.dumps(g['detail'])[:1500]}\n\nRun on host1: ~/.local/bin/ai1-watch --gpu-test")
+    st["gpu_alert"] = g["epoch"]
+
 # --- the daily check
 daily = d.get("daily")
 if daily:

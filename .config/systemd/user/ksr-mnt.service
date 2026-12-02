@@ -1,0 +1,14 @@
+[Unit]
+Description=Read-only sshfs view of the KSR WSL box's /mnt (C: M: Q:) at /mnt/ksr, for the file search (private, not in git)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/bin/fusermount3 -uz /mnt/ksr
+ExecStart=/usr/bin/sshfs wsl:/mnt /mnt/ksr -f -o ro,reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,idmap=user
+ExecStopPost=-/usr/bin/fusermount3 -uz /mnt/ksr
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,5 @@
+[Unit]
+Description=no-LLM writer-goal status snapshot
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/user1/.local/share/keepalive/watch_status.py

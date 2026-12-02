@@ -1,0 +1,12 @@
+[Unit]
+After = default.target
+# StartLimitIntervalSec=500
+# StartLimitBurst=20
+
+[Service]
+Type=simple
+ExecStart = restic mount --no-lock /mnt/backup-restic-wsl --repo rclone:gdrive:backups/wsl --password-file /home/user1/.config/restic/password-wsl &
+RestartSec=5
+
+[Install]
+WantedBy = default.target

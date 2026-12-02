@@ -1,0 +1,11 @@
+[Unit]
+Description=rvt write-lab campaign loop
+[Service]
+WorkingDirectory=%h/rvt-research/write-lab
+ExecStart=/usr/bin/python3 -u campaign/campaign.py
+Restart=always
+RestartSec=30
+MemoryMax=8G
+MemorySwapMax=0
+[Install]
+WantedBy=default.target

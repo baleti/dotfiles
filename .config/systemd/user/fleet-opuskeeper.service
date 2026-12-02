@@ -1,0 +1,5 @@
+[Unit]
+Description=keep the three Opus agents alive on host2 (relaunch when their account has room)
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/user1/.local/share/keepalive/opus_keeper.py

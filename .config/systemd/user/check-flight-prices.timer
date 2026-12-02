@@ -1,0 +1,10 @@
+[Unit]
+Description=Check tracked flight prices twice daily
+
+[Timer]
+OnCalendar=*-*-* 07,19:10:00
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

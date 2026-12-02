@@ -1,0 +1,22 @@
+[Unit]
+After = network.target
+Requires = mount-rclone-gdrive-crypt.service
+After = mount-rclone-gdrive-crypt.service
+Requires = mount-aws-glacier-deep-crypt.service
+After = mount-aws-glacier-deep-crypt.service
+
+[Service]
+Type=simple
+# https://github.com/trapexit/mergerfs#systemd-mount
+ExecStart = /usr/bin/mergerfs \
+  -f \
+  -o cache.files=partial \
+  -o allow_other \
+  -o dropcacheonclose=true \
+  /home/user1/gdrive-rclone-crypt:/home/user1/aws-glacier-deep-crypt=NC \
+  /home/user1/gdrive-aws-mergerfs-crypt
+ExecStop = fusermount -uz /home/user1/gdrive-aws-mergerfs-crypt
+Restart = on-failure
+
+[Install]
+WantedBy = default.target

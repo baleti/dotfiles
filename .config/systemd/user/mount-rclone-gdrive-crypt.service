@@ -1,0 +1,18 @@
+[Unit]
+After = network.target
+
+[Service]
+Type=notify
+RestartSec=5
+ExecStart = rclone mount gdrive-crypt: /home/user1/gdrive-rclone-crypt \
+--umask 077 \
+--vfs-cache-mode full \
+--vfs-cache-max-age 8760h \
+--vfs-cache-max-size 10G
+# --log-file /home/user1/.config/rclone/gdrive-crypt.log
+
+ExecStop = fusermount -uz /home/user1/gdrive-rclone-crypt
+Restart = on-failure
+
+[Install]
+WantedBy = default.target

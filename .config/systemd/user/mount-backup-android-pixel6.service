@@ -1,0 +1,18 @@
+[Unit]
+After = network.target
+
+[Service]
+Type=notify
+RestartSec=5
+ExecStart = rclone mount backup-android-pixel6: /mnt/backup-android-pixel6 \
+--umask 077 \
+--vfs-cache-mode full \
+--vfs-cache-max-age 8760h \
+--vfs-cache-max-size 30G
+# --log-file /home/user1/.config/rclone/backup-android-pixel6.log
+
+ExecStop = fusermount -uz /mnt/backup-android-pixel6
+Restart = on-failure
+
+[Install]
+WantedBy = default.target

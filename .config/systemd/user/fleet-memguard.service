@@ -1,0 +1,5 @@
+[Unit]
+Description=fleet supervision: fleet-memguard (no-LLM, recreated persistent 2026-11-20 after reboot lost the transient timers)
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/user1/.local/share/mem-guard/guard.py
