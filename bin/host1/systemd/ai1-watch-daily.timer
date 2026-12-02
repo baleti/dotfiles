@@ -1,0 +1,10 @@
+[Unit]
+Description=ai1 advisories and update check every day
+
+[Timer]
+OnCalendar=*-*-* 06:25
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

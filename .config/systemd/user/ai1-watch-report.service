@@ -1,0 +1,8 @@
+[Unit]
+Description=Read the ai1 watch results from host1 and email when something needs attention
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/bin/cron/ai1-watch-report.py
+TimeoutStartSec=5min

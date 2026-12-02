@@ -1,0 +1,8 @@
+[Unit]
+Description=ai1 hourly regression test (services, GPUs, a real speech synthesis in a throwaway container)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ai1-watch --test
+Nice=10
+TimeoutStartSec=10min

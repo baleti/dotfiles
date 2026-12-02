@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly pull of the ai1 watch results (alerts by email)
+
+[Timer]
+OnCalendar=*-*-* *:50:00
+Persistent=true
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

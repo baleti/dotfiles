@@ -1,0 +1,8 @@
+[Unit]
+Description=ai1 daily check: advisories, newer releases, fixable Debian packages
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ai1-watch --daily
+Nice=10
+TimeoutStartSec=30min
