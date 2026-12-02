@@ -189,38 +189,54 @@ def fix_env(name, e, findings, plan_only):
         report["upgraded"] = [f"{p} {v[0]} -> {v[1]} (planned)" for p, v in chosen.items()]
         return report
     venv = e["venv"]
-    since = time.strftime("%Y-%m-%d %H:%M:%S")
-    before = pip_check(py, where)
-    copy = "cp -a --reflink=auto"
-    run(f"rm -rf {venv}.bak && {copy} {venv} {venv}.bak", where, timeout=3600, check=True)
-    ok = False
-    try:
-        r = pip_install(py, where, {p: v[1] for p, v in chosen.items()}, cfile, dry=False)
-        if r.returncode:
-            raise RuntimeError("pip failed: " + r.stdout.strip()[-300:])
-        new = pip_check(py, where) - before
-        if new:
-            raise RuntimeError("new dependency conflicts: " + "; ".join(sorted(new))[:300])
-        restart(e)
-        if not health_ok(e):
-            raise RuntimeError("service did not become healthy")
-        if not journal_clean(e, since):
-            raise RuntimeError("errors in the service log after the restart")
-        ok = True
-    except Exception as ex:
-        report["failed"].append(str(ex))
-    if ok:
-        report["upgraded"] = [f"{p} {v[0]} -> {v[1]}" for p, v in chosen.items()]
-        run(f"rm -rf {venv}.bak", where)
-    else:
-        run(f"rm -rf {venv} && mv {venv}.bak {venv}", where, timeout=3600, check=True)
-        report["rolled_back"] = True
+    for _round in range(4):
+        if not chosen:
+            break
+        since = time.strftime("%Y-%m-%d %H:%M:%S")
+        before = pip_check(py, where)
+        copy = "cp -a --reflink=auto"
+        run(f"rm -rf {venv}.bak && {copy} {venv} {venv}.bak", where, timeout=3600, check=True)
+        ok, blocked = False, {}
         try:
+            r = pip_install(py, where, {p: v[1] for p, v in chosen.items()}, cfile, dry=False)
+            if r.returncode:
+                raise RuntimeError("pip failed: " + r.stdout.strip()[-300:])
+            new = pip_check(py, where) - before
+            if new:
+                # "gradio 6.8.0 has requirement pillow<13.0,>=8.0, but you have pillow 13.0.0."
+                for line in new:
+                    m = re.search(r"^(\S+) \S+ has requirement .*, but you have (\S+) ", line)
+                    if m and m.group(2).lower() in {c.lower() for c in chosen}:
+                        blocked[m.group(2)] = f"{m.group(1)} requires {line.split('has requirement ')[1].split(',')[0]}"
+                raise RuntimeError("new dependency conflicts: " + "; ".join(sorted(new))[:300])
             restart(e)
             if not health_ok(e):
-                report["failed"].append("AFTER ROLLBACK the service is still not healthy: look at it by hand")
+                raise RuntimeError("service did not become healthy")
+            if not journal_clean(e, since):
+                raise RuntimeError("errors in the service log after the restart")
+            ok = True
         except Exception as ex:
-            report["failed"].append(f"rollback restart failed: {ex}")
+            run(f"rm -rf {venv} && mv {venv}.bak {venv}", where, timeout=3600, check=True)
+            if blocked:
+                # not a failure of the service: just packages that something installed insists on keeping back
+                for pkg, why in blocked.items():
+                    key = next(c for c in chosen if c.lower() == pkg.lower())
+                    report["skipped"].append((key, f"{chosen[key][0]} -> {chosen[key][1]}: held back, {why}"))
+                    chosen.pop(key)
+                continue
+            report["failed"].append(str(ex))
+            report["rolled_back"] = True
+            try:
+                restart(e)
+                if not health_ok(e):
+                    report["failed"].append("AFTER ROLLBACK the service is still not healthy: look at it by hand")
+            except Exception as ex2:
+                report["failed"].append(f"rollback restart failed: {ex2}")
+            return report
+        if ok:
+            report["upgraded"] = [f"{p} {v[0]} -> {v[1]}" for p, v in chosen.items()]
+            run(f"rm -rf {venv}.bak", where)
+            return report
     return report
 
 
@@ -239,11 +255,17 @@ def fix_image(findings, plan_only):
     e = dict(where="host1", units=units, health="curl -sS -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8100/status", ok=("200", "403"))
     since = time.strftime("%Y-%m-%d %H:%M:%S")
     run("podman tag localhost/ai1-runtime:latest localhost/ai1-runtime:prev", "host1", check=True)
+    old_id = run("podman image inspect localhost/ai1-runtime:prev --format '{{.Id}}'", "host1").stdout.strip()
     try:
-        r = run("cd ~/ai1-native/deploy/podman && podman build -q --pull=newer -t localhost/ai1-runtime:latest -f Containerfile . 2>&1",
+        # --no-cache: the apt layer must really be fetched again, or the "new" image is the old one
+        r = run("cd ~/ai1-native/deploy/podman && podman build -q --no-cache --pull=newer -t localhost/ai1-runtime:latest -f Containerfile . 2>&1",
                 "host1", timeout=3600)
         if r.returncode:
             raise RuntimeError("image build failed: " + r.stdout[-300:])
+        new_id = run("podman image inspect localhost/ai1-runtime:latest --format '{{.Id}}'", "host1").stdout.strip()
+        if new_id == old_id:
+            report["skipped"].append(("image", "rebuilt, but identical to the old one: Debian had nothing new for it"))
+            return report
         restart(e)
         if not health_ok(e):
             raise RuntimeError("services did not become healthy on the new image")
