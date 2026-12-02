@@ -20,6 +20,11 @@ Rectangle {
     required property var notification
     property real cardWidth: 360
     property real cornerRadius: Theme.rounding
+    // Height this card may grow to (the stack sets it to the room left
+    // below the card's top). Only a body replaced in place -- dictation's
+    // live transcript -- uses it: that one grows to fill the screen,
+    // every other body stays capped at 260px.
+    property real availableHeight: 0
 
     readonly property int urgency: notification.urgency ?? 1
     readonly property bool critical: urgency === 2
@@ -161,7 +166,13 @@ Rectangle {
         x: summary.x
         y: summary.y + summary.height + (bodyText.text.length > 0 ? 4 : 0)
         width: summary.width
-        height: Math.min(bodyText.implicitHeight, 260)
+        // Room for the body when it may fill the card's available height:
+        // everything except what sits above it and the bottom padding (and
+        // the action buttons, if any).
+        readonly property real fillCap: root.availableHeight - y - 12
+            - (buttons.visible ? buttons.height + 8 : 0)
+        height: Math.min(bodyText.implicitHeight,
+            bodyText.updated && root.availableHeight > 0 ? Math.max(260, fillCap) : 260)
         visible: bodyText.text.length > 0
         contentHeight: bodyText.implicitHeight
         clip: true
@@ -180,8 +191,9 @@ Rectangle {
             onLinkActivated: link => Qt.openUrlExternally(link)
 
             // A body replaced in place (same id, e.g. dictation's live
-            // transcript) follows its newest text once it outgrows the cap;
-            // a body that never changes keeps showing its start.
+            // transcript) grows to the card's availableHeight and follows its
+            // newest text once it outgrows even that; a body that never
+            // changes keeps the 260px cap and shows its start.
             property bool updated: false
             property string lastText: ""
             onTextChanged: () => {

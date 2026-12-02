@@ -142,6 +142,8 @@ PanelWindow {
                 notification: model.n
                 cardWidth: 360
                 cornerRadius: root.cardRadius
+                // Room from this card's top to the screen's bottom gap.
+                availableHeight: root.height - stack.anchors.topMargin - y - stack.anchors.topMargin
             }
         }
     }
@@ -164,6 +166,8 @@ PanelWindow {
                 required property var model
                 notification: model.n
                 cardWidth: 360
+                // Measured as if alone at the top of the stack.
+                availableHeight: root.height - 2 * stack.anchors.topMargin
                 onImplicitHeightChanged: NotifSvc.reportHeight(model.n.id, implicitHeight)
                 Component.onCompleted: NotifSvc.reportHeight(model.n.id, implicitHeight)
             }
