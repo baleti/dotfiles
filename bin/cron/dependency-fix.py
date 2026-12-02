@@ -258,7 +258,11 @@ def fix_image(findings, plan_only):
     old_id = run("podman image inspect localhost/ai1-runtime:prev --format '{{.Id}}'", "host1").stdout.strip()
     try:
         # --no-cache: the apt layer must really be fetched again, or the "new" image is the old one
-        r = run("cd ~/ai1-native/deploy/podman && podman build -q --no-cache --pull=newer -t localhost/ai1-runtime:latest -f Containerfile . 2>&1",
+        # The Containerfile only installs its own packages; the ones already in the base image (glibc, apt, ...)
+        # are upgraded by a temporary copy with an added `apt-get upgrade`, so the original file is left alone.
+        r = run("cd ~/ai1-native/deploy/podman && sed 's/apt-get update && apt-get install/apt-get update \\&\\& apt-get -y upgrade \\&\\& apt-get install/' "
+                "Containerfile > /tmp/Containerfile.fix && grep -q 'apt-get -y upgrade' /tmp/Containerfile.fix && "
+                "podman build -q --no-cache --pull=newer -t localhost/ai1-runtime:latest -f /tmp/Containerfile.fix . 2>&1; rc=$?; rm -f /tmp/Containerfile.fix; exit $rc",
                 "host1", timeout=3600)
         if r.returncode:
             raise RuntimeError("image build failed: " + r.stdout[-300:])
