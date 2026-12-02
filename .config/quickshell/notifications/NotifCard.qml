@@ -178,6 +178,19 @@ Rectangle {
             font.pixelSize: Theme.fontSize - 1
             color: root.critical ? "#f5f5f5" : (root.low ? Theme.muted : Theme.textDim)
             onLinkActivated: link => Qt.openUrlExternally(link)
+
+            // A body replaced in place (same id, e.g. dictation's live
+            // transcript) follows its newest text once it outgrows the cap;
+            // a body that never changes keeps showing its start.
+            property bool updated: false
+            property string lastText: ""
+            onTextChanged: () => {
+                if (lastText !== "" && bodyText.text !== lastText) updated = true;
+                lastText = bodyText.text;
+            }
+            onImplicitHeightChanged: if (updated) Qt.callLater(() => {
+                bodyFlick.contentY = Math.max(0, bodyFlick.contentHeight - bodyFlick.height);
+            })
         }
     }
 

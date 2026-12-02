@@ -2,8 +2,10 @@
 # Desktop dictation: host3's own mic -> ai1's GPU whisper-medium (the same
 # server + model dictate-android now defaults to on the phone). Toggle:
 # SUPER+CTRL+t starts recording, SUPER+CTRL+t again stops it, transcribes,
-# copies the result to the clipboard, and types it into whatever window
-# currently has real focus. Asked for explicitly 2026-09-20, right after
+# copies the result to the clipboard, and pastes it into whatever window
+# currently has real focus (see the paste note further down; it was typed
+# with wtype until 2026-12-02). While recording, the notification shows the
+# live transcript (dictate-live.py). Asked for explicitly 2026-09-20, right after
 # confirming the phone flow works reliably ("insert into the current chat
 # window... works... let's add transcription also to the host3 desktop").
 #
@@ -12,7 +14,7 @@
 # app's own settings -- this is a separate client with nothing to read;
 # that address is already confirmed reachable directly from host3 itself.
 #
-# Types the text directly (wtype "$text"), NOT wl-copy + wtype ctrl+v --
+# (History: this used to type the text with wtype "$text", NOT wl-copy + wtype ctrl+v --
 # confirmed live 2026-09-20 that the paste version actually triggered
 # "CTRL + escape" (this config's own htop keybind, keybinds.lua:171)
 # instead of pasting. Root cause: wtype has no way to send arbitrary
@@ -29,6 +31,7 @@
 # but this system's uinput kernel module isn't loaded and modprobing it
 # needs sudo -- switched to plain typing instead of chasing that.
 # ydotool.service is disabled again (was enabled+started, then reverted).
+# Now it pastes via Hyprland send_shortcut instead, which has no remap.)
 
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/dictate"
 PIDFILE="$STATE_DIR/record.pid"
@@ -51,7 +54,8 @@ if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     pid=$(cat "$PIDFILE")
     rm -f "$PIDFILE"
     pkill -TERM -P "$pid" -f dictate-live.py 2>/dev/null
-    notify-send -t 4000 -r 9171 "Dictate" "Transcribing…"
+    # dictate-live.py itself turns its card into "Transcribing…" (it owns
+    # the card while recording, so a late live update can't overwrite it).
     i=0
     while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 400 ]; do
         sleep 0.1
@@ -74,15 +78,27 @@ if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     rm -f "$RAWFILE" "$OUTFILE" "$RCFILE"
 
     if [ -z "$text" ]; then
-        notify-send -u critical "Dictate" "Transcription failed or heard nothing"
+        notify-send -u critical -r 9171 "Dictate" "Transcription failed or heard nothing"
         exit 0
     fi
 
+    # Paste in one go (2026-12-02: typing long passages char by char with
+    # wtype took ages). Not `wtype -M ctrl -k v` -- see the keycode-remap
+    # note at the top -- but Hyprland's own send_shortcut, which hands the
+    # chord straight to the focused window without going through binds.
+    # Terminals paste on Ctrl+Shift+V.
     printf '%s' "$text" | wl-copy
-    wtype -- "$text"
+    sleep 0.05
+    class=$(hyprctl activewindow -j 2>/dev/null | jq -r '.class // empty')
+    case "$class" in
+        Alacritty|alacritty|foot|footclient|kitty|*[Tt]erm*|*wezterm*|*ghostty*) mods="CTRL SHIFT" key=V ;;
+        [Ee]macs*) mods="SHIFT" key=Insert ;;   # C-v scrolls in Emacs
+        *) mods="CTRL" key=V ;;
+    esac
+    hyprctl eval "hl.dispatch(hl.dsp.send_shortcut({ mods = \"$mods\", key = \"$key\" }))" >/dev/null
 
-    preview=$(printf '%s' "$text" | cut -c1-80)
-    notify-send -t 4000 "Dictate" "Inserted: $preview"
+    body=$(printf '%s' "$text" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+    notify-send -t 6000 -r 9171 -a Dictate "Dictate - inserted" "$body"
 else
     # ---- start recording (live-streamed, audio also kept in $RAWFILE) ----
     rm -f "$OUTFILE" "$RCFILE"

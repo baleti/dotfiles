@@ -10,7 +10,7 @@ upload if the live route fails (exit code 3, nothing printed).
 Usage: dictate-live.py HOST PORT MODEL RAWFILE   (SIGTERM/SIGINT = stop)
 Prints the final text on stdout, exit 0. Text is never typed while recording.
 """
-import base64, hashlib, json, os, signal, socket, struct, subprocess, sys, threading, time
+import base64, hashlib, html, json, os, signal, socket, struct, subprocess, sys, threading, time
 
 host, port, model, rawfile = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 SEND = 8000
@@ -56,6 +56,45 @@ def fail(msg):
 sock = None
 state = {"final": None, "failed": False, "ready": False}
 
+# ---- the one recording notification (id 9171), kept up to date ----------
+# dictate-toggle.sh shows "waiting for mic"; from the first real audio this
+# thread owns the card: summary "Recording", body = live transcript (settled
+# words normal, the still-changing tail in italics), like the phone overlay.
+# One thread, synchronous notify-send, newest content only, at most one
+# update per NOTIFY_GAP s and only on change -- updates can't arrive out of
+# order and a fast stream of partials costs ~2 notify-send runs a second.
+NOTIFY_GAP = 0.5
+note = {"want": None, "sent": None, "closed": False}
+note_cv = threading.Condition()
+
+def show(summary, body, urgency="normal"):
+    with note_cv:
+        if note["closed"]: return
+        note["want"] = (summary, body, urgency)
+        note_cv.notify()
+
+def notifier():
+    while True:
+        with note_cv:
+            while note["want"] == note["sent"] and not note["closed"]: note_cv.wait()
+            if note["want"] == note["sent"]: return
+            want = note["want"]
+        subprocess.run(["notify-send", "-t", "0", "-u", want[2], "-r", "9171", "-a", "Dictate",
+                        want[0], want[1]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        note["sent"] = want
+        time.sleep(NOTIFY_GAP)
+
+notify_thread = threading.Thread(target=notifier, daemon=True)
+notify_thread.start()
+
+RECORDING = "● Recording - speak now"
+transcript = {"stable": "", "tentative": ""}
+
+def transcript_markup():
+    st, tt = html.escape(transcript["stable"]), html.escape(transcript["tentative"])
+    if tt: return (st + " " if st else "") + "<i>" + tt + "</i>"
+    return st or "(SUPER+CTRL+t to stop)"
+
 def connect():
     global sock
     try:
@@ -82,6 +121,9 @@ def receiver():
             _, d = read_msg(sock)
             m = json.loads(d)
             if os.environ.get("DICTATE_DEBUG"): print("rx", m, file=sys.stderr)
+            if m.get("type") == "partial":
+                transcript["stable"], transcript["tentative"] = m.get("stable", ""), m.get("tentative", "")
+                if not stop.is_set(): show(RECORDING, transcript_markup())
             if m.get("type") == "final": state["final"] = m.get("text", ""); return
             if m.get("type") == "error": state["failed"] = True; return
     except Exception:
@@ -109,14 +151,19 @@ with open(rawfile, "wb") as raw:
         if not awake and any(d):
             awake = True
             # Replaces the "waiting" warning and stays up for the whole recording.
-            subprocess.Popen(["notify-send", "-t", "0", "-u", "normal", "-r", "9171", "Dictate",
-                              "● Recording - speak now (SUPER+CTRL+t to stop)"])
+            show(RECORDING, transcript_markup())
         raw.write(d); raw.flush()
         pend += d
         if len(pend) >= SEND and state["ready"] and not state["failed"]:
             try: sock.sendall(frame(2, pend)); pend = b""
             except Exception: state["failed"] = True
 ct.join(5)
+# Stopped: last card update is "Transcribing…" (with the text so far); the
+# caller replaces it with the result. Nothing is sent after this.
+show("Transcribing…", transcript_markup() if transcript["stable"] or transcript["tentative"] else "")
+with note_cv:
+    note["closed"] = True
+    note_cv.notify()
 try:
     if pend and state["ready"] and not state["failed"]: sock.sendall(frame(2, pend))
     if state["ready"] and not state["failed"]: sock.sendall(frame(1, json.dumps({"type": "end"}).encode()))
@@ -125,4 +172,5 @@ except Exception:
 deadline = time.time() + 30
 while state["final"] is None and not state["failed"] and time.time() < deadline: time.sleep(0.05)
 if state["final"] is None: fail("no final text from live route")
+notify_thread.join(3)
 print(state["final"], end="")
