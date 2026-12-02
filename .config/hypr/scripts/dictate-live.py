@@ -108,7 +108,9 @@ with open(rawfile, "wb") as raw:
         if not d: break
         if not awake and any(d):
             awake = True
-            subprocess.Popen(["notify-send", "-t", "2000", "-r", "9171", "Dictate", "Mic live - speak now"])
+            # Replaces the "waiting" warning and stays up for the whole recording.
+            subprocess.Popen(["notify-send", "-t", "0", "-u", "normal", "-r", "9171", "Dictate",
+                              "● Recording - speak now (SUPER+CTRL+t to stop)"])
         raw.write(d); raw.flush()
         pend += d
         if len(pend) >= SEND and state["ready"] and not state["failed"]:

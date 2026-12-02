@@ -51,7 +51,7 @@ if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     pid=$(cat "$PIDFILE")
     rm -f "$PIDFILE"
     pkill -TERM -P "$pid" -f dictate-live.py 2>/dev/null
-    notify-send -t 4000 "Dictate" "Transcribing…"
+    notify-send -t 4000 -r 9171 "Dictate" "Transcribing…"
     i=0
     while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 400 ]; do
         sleep 0.1
@@ -89,5 +89,12 @@ else
     ( "$(dirname "$0")/dictate-live.py" "$LIVE_HOST" "$LIVE_PORT" "$MODEL" "$RAWFILE" \
         >"$OUTFILE" 2>"$STATE_DIR/live.err"; echo $? >"$RCFILE" ) &
     echo $! > "$PIDFILE"
-    notify-send -t 3000 -r 9171 "Dictate" "Starting mic… wait for 'Mic live'"
+    # Stays up until dictate-live.py sees real audio and replaces it (same id):
+    # a Bluetooth headset needs ~1s to switch to call mode and records
+    # silence meanwhile, so anything said before then is lost.
+    case "$(pactl get-default-source 2>/dev/null)" in
+        bluez_*) what="headset mic" ;;
+        *)       what="mic" ;;
+    esac
+    notify-send -t 0 -u critical -r 9171 "Dictate" "◌ Waiting for $what… don't speak yet"
 fi
