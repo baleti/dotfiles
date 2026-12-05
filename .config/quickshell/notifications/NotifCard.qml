@@ -25,6 +25,8 @@ Rectangle {
     // live transcript -- uses it: that one grows to fill the screen,
     // every other body stays capped at 260px.
     property real availableHeight: 0
+    // Dictation's live transcript always grows, even before its first update lands.
+    readonly property bool live: (notification.app_name ?? "") === "Dictate"
 
     readonly property int urgency: notification.urgency ?? 1
     readonly property bool critical: urgency === 2
@@ -172,7 +174,7 @@ Rectangle {
         readonly property real fillCap: root.availableHeight - y - 12
             - (buttons.visible ? buttons.height + 8 : 0)
         height: Math.min(bodyText.implicitHeight,
-            bodyText.updated && root.availableHeight > 0 ? Math.max(260, fillCap) : 260)
+            (bodyText.updated || root.live) && root.availableHeight > 0 ? Math.max(260, fillCap) : 260)
         visible: bodyText.text.length > 0
         contentHeight: bodyText.implicitHeight
         clip: true
