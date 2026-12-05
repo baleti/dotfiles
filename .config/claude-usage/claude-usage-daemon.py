@@ -9,7 +9,7 @@ the OAuth access token already sitting in each account's
 .credentials.json. It is not a documented public API, just the client's
 own account-info call, made with credentials the user already holds.
 
-No OAuth refresh is implemented here on purpose: each account already has
+(Superseded 2026-12-05, see refresh_credentials: the daemon now refreshes tokens itself.) Originally no OAuth refresh was implemented: each account already has
 live `claude` CLI sessions that keep .credentials.json refreshed on their
 own (access tokens are short-lived, ~8h, refreshed continuously by normal
 use). This daemon just re-reads the file fresh every cycle and skips an
@@ -218,12 +218,63 @@ def parse_retry_after(headers) -> float | None:
         return None
 
 
-def fetch_usage(cred_path: Path) -> dict:
+OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
+OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"  # Claude Code's public client id
+
+
+def refresh_credentials(cred_path: Path) -> bool:
+    """Refresh the access token in cred_path with its refresh token.
+
+    2026-12-05: the CLIs now authenticate with 1-year CLAUDE_CODE_OAUTH_TOKEN
+    tokens (inference scope only, 403 on the usage endpoint), so nothing
+    refreshes .credentials.json any more and its access token stays expired.
+    This daemon is now the only user of those refresh tokens. The rotated
+    refresh token is written back immediately (atomic, 0600).
+    """
+    try:
+        creds = json.loads(cred_path.read_text())
+        oauth = creds["claudeAiOauth"]
+        body = json.dumps({
+            "grant_type": "refresh_token",
+            "refresh_token": oauth["refreshToken"],
+            "client_id": OAUTH_CLIENT_ID,
+            "scope": " ".join(oauth.get("scopes") or []),
+        }).encode()
+        req = urllib.request.Request(OAUTH_TOKEN_URL, data=body, headers={
+            "Content-Type": "application/json", "User-Agent": "claude-cli/usage-daemon"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            new = json.load(r)
+        oauth["accessToken"] = new["access_token"]
+        if new.get("refresh_token"):
+            oauth["refreshToken"] = new["refresh_token"]
+        oauth["expiresAt"] = int((time.time() + int(new.get("expires_in", 28800))) * 1000)
+        if new.get("refresh_token_expires_in"):
+            oauth["refreshTokenExpiresAt"] = int((time.time() + int(new["refresh_token_expires_in"])) * 1000)
+        tmp = cred_path.with_name(cred_path.name + ".usage-tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(creds, f)
+        os.replace(tmp, cred_path)
+        log(f"refreshed oauth token for {cred_path.parent.name}")
+        return True
+    except urllib.error.HTTPError as e:
+        log(f"token refresh failed for {cred_path.parent.name}: http {e.code}")
+    except Exception as e:
+        log(f"token refresh failed for {cred_path.parent.name}: {e.__class__.__name__}")
+    return False
+
+
+def fetch_usage(cred_path: Path, _retried: bool = False) -> dict:
     try:
         creds = json.loads(cred_path.read_text())
         token = creds["claudeAiOauth"]["accessToken"]
+        expires = creds["claudeAiOauth"].get("expiresAt") or 0
     except Exception as e:
         return {"error": f"no credentials ({e.__class__.__name__})"}
+    if not _retried and expires < (time.time() + 300) * 1000:
+        if refresh_credentials(cred_path):
+            return fetch_usage(cred_path, True)
+        _retried = True  # refresh token dead: don't try again on the 401
 
     req = urllib.request.Request(
         USAGE_URL,
@@ -236,6 +287,8 @@ def fetch_usage(cred_path: Path) -> dict:
         with urllib.request.urlopen(req, timeout=8) as r:
             data = json.load(r)
     except urllib.error.HTTPError as e:
+        if e.code == 401 and not _retried and refresh_credentials(cred_path):
+            return fetch_usage(cred_path, True)
         result = {"error": f"http {e.code}", "http_status": e.code}
         if e.code == 429:
             result["retry_after"] = parse_retry_after(e.headers)
