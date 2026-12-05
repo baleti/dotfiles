@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh per-VM RDP launcher entries every 45 s
+[Timer]
+OnBootSec=20
+OnUnitInactiveSec=45
+AccuracySec=5
+[Install]
+WantedBy=timers.target

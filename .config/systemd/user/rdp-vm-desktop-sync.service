@@ -1,0 +1,6 @@
+[Unit]
+Description=Regenerate per-VM RDP launcher entries
+[Service]
+Type=oneshot
+ExecStart=%h/bin/rdp-vm-desktop-sync
+Nice=10

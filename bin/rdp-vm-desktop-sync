@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Generate one launcher .desktop entry per running Windows VM (Revit / AutoCAD) on host1 and host2.
+Writes ~/.local/share/applications/rdp-vm-generated-<host>-<cid>.desktop, removes stale ones, only rewrites
+changed files. A host that is down keeps its previous entries (so a flaky ssh does not make them flicker).
+Kind: qcow2 backing chain / image names containing 'autocad', or a VM name matching autocad|lane
+(lane VMs are started by start-autocad2.sh), else Revit. Connect: rdp-windows-vm <cid> (RDP_HOST=host1 for host1).
+Run by rdp-vm-desktop-sync.timer; `--dry-run` prints instead of writing."""
+import glob, os, re, subprocess, sys, tempfile
+HOME = os.path.expanduser("~")
+APPS = HOME + "/.local/share/applications"
+HOSTS = {  # name -> (ssh args)
+    "host1": ["-i", HOME + "/.ssh/host1-ssh-auth", "user1@10.176.54.16"],
+    "host2": ["-i", HOME + "/.ssh/host2-ssh-auth", "user@192.168.1.13"],
+}
+# remote script: per qemu process print "name<TAB>cid<TAB>chain" ; chain = disk file followed through qcow2 backing files
+REMOTE = r'''python3 - <<'PY'
+import os,re,struct,subprocess
+def chain(f,cwd):
+    out=[]
+    for _ in range(6):
+        if not f: break
+        if not f.startswith("/"): f=os.path.join(cwd,f)
+        out.append(f)
+        try:
+            with open(f,"rb") as fh:
+                h=fh.read(20); o,s=struct.unpack(">QI",h[8:20])
+                if not o: break
+                fh.seek(o); f=fh.read(s).decode()
+        except Exception: break
+    return out
+for p in os.popen("pgrep -f '[q]emu-system'").read().split():
+    try: a=open("/proc/%s/cmdline"%p).read().split("\0"); cwd=os.readlink("/proc/%s/cwd"%p)
+    except Exception: continue
+    if not a or "qemu-system" not in a[0]: continue
+    s=" ".join(a); n=re.search(r"-name (\S+)",s); c=re.search(r"guest-cid=(\d+)",s)
+    if not c: continue
+    d=re.search(r"-drive file=([^,]+),if=none",s)
+    print("%s\t%s\t%s"%(n.group(1) if n else "?",c.group(1)," ".join(chain(d.group(1) if d else "",cwd))))
+PY'''
+def query(host):
+    try:
+        r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=2"]
+                           + HOSTS[host][:2] + [HOSTS[host][2], REMOTE], capture_output=True, text=True, timeout=15)
+    except Exception:
+        return None
+    if r.returncode != 0:
+        return None
+    vms = []
+    for l in r.stdout.splitlines():
+        f = l.split("\t")
+        if len(f) == 3 and f[1].isdigit():
+            kind = "AutoCAD" if re.search(r"autocad", f[2], re.I) or re.search(r"autocad|lane", f[0], re.I) else "Revit"
+            vms.append((f[0], int(f[1]), kind))
+    return vms
+def entry(host, name, cid, kind):
+    title = f"{kind} VM {host} CID {cid}"
+    pre = "env RDP_HOST=host1 " if host == "host1" else "env "
+    return f"""[Desktop Entry]
+Type=Application
+Name={title} (RDP)
+GenericName={kind} VM
+Comment=Connect via RDP to the running {kind} VM on {host} (vsock CID {cid})
+Keywords=rdp;vm;windows;{kind.lower()};{host};
+Exec={pre}RDP_TITLE="{title}" /home/user1/bin/rdp-windows-vm {cid}
+Icon=computer
+Terminal=false
+Categories=Network;RemoteAccess;
+"""
+def main():
+    dry = "--dry-run" in sys.argv
+    want, down = {}, set()
+    for h in HOSTS:
+        vms = query(h)
+        if vms is None:
+            down.add(h); continue
+        for name, cid, kind in vms:
+            want[f"rdp-vm-generated-{h}-{cid}.desktop"] = entry(h, name, cid, kind)
+    for p in glob.glob(APPS + "/rdp-vm-generated-*.desktop"):
+        b = os.path.basename(p)
+        if b not in want and not any(b.startswith(f"rdp-vm-generated-{h}-") for h in down):
+            print("remove", b)
+            if not dry: os.unlink(p)
+    for b, txt in want.items():
+        p = APPS + "/" + b
+        if os.path.exists(p) and open(p).read() == txt: continue
+        print("write", b)
+        if dry: print(txt); continue
+        fd, tmp = tempfile.mkstemp(dir=APPS, prefix=".rdpvm-"); os.write(fd, txt.encode()); os.close(fd)
+        os.replace(tmp, p)
+    if down: print("hosts unreachable:", ",".join(sorted(down)))
+main()
