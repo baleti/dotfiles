@@ -45,6 +45,11 @@ setsid nohup bash -c '
   end=$((SECONDS+120))
   while [ $SECONDS -lt $end ]; do
     alive || { say "closed itself"; exit 0; }
+    # "Background work is running" confirm dialog: option 1 "Exit and stop tasks" is preselected
+    if tmux capture-pane -p -t "$pane" 2>/dev/null | grep -q "Exit and stop tasks"; then
+      tmux send-keys -t "$pane" 1; sleep 0.2; tmux send-keys -t "$pane" Enter
+      say "background-work dialog: chose Exit and stop tasks"; sleep 1
+    fi
     cmd=$(tmux display -p -t "$pane" "#{pane_current_command}" 2>/dev/null)
     case "$shells" in *" ${cmd:-none} "*)
       tmux send-keys -t "$pane" C-u; tmux send-keys -t "$pane" "exit" Enter
