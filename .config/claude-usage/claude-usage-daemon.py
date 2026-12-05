@@ -264,7 +264,71 @@ def refresh_credentials(cred_path: Path) -> bool:
     return False
 
 
-def fetch_usage(cred_path: Path, _retried: bool = False) -> dict:
+TOKEN_ENV_DIR = Path.home() / ".config" / "claude-oauth-tokens"
+PROBE_URL = "https://api.anthropic.com/v1/messages"
+
+
+def probe_usage(cred_path: Path) -> dict | None:
+    """Usage via the 1-year CLAUDE_CODE_OAUTH_TOKEN (inference scope only, so
+    /api/oauth/usage refuses it). A 1-token haiku request still returns the
+    anthropic-ratelimit-unified-{5h,7d}-{utilization,reset} headers (also on a
+    429 when an account is at its limit). The Claude Code system prompt is
+    required or subscription tokens get a bare 429. Returns None on failure.
+    """
+    name = cred_path.parent.name.lstrip(".")
+    try:
+        token = None
+        for line in (TOKEN_ENV_DIR / f"{name}.env").read_text().splitlines():
+            if line.startswith("CLAUDE_CODE_OAUTH_TOKEN="):
+                token = line.split("=", 1)[1].strip()
+        if not token:
+            return None
+        body = json.dumps({
+            "model": "claude-haiku-5-5", "max_tokens": 1,
+            "system": [{"type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude."}],
+            "messages": [{"role": "user", "content": "hi"}],
+        }).encode()
+        req = urllib.request.Request(PROBE_URL, data=body, headers={
+            "Authorization": f"Bearer {token}",
+            "anthropic-beta": "oauth-2025-04-20",
+            "anthropic-version": "2023-06-01",
+            "User-Agent": "claude-cli/2.1.337 (external, cli)",
+            "x-app": "cli",
+            "Content-Type": "application/json",
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                h = r.headers
+        except urllib.error.HTTPError as e:
+            h = e.headers
+        def pct(k):
+            v = h.get(f"anthropic-ratelimit-unified-{k}-utilization")
+            return round(float(v) * 100) if v is not None else None
+        def reset(k):
+            v = h.get(f"anthropic-ratelimit-unified-{k}-reset")
+            return datetime.fromtimestamp(int(v), timezone.utc).isoformat() if v else None
+        if pct("5h") is None and pct("7d") is None:
+            return None
+        return {
+            "session_pct": pct("5h"), "session_resets_at": reset("5h"),
+            "weekly_pct": pct("7d"), "weekly_resets_at": reset("7d"),
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+        }
+    except Exception as e:
+        log(f"probe failed for {name}: {e.__class__.__name__}")
+        return None
+
+
+def fetch_usage(cred_path: Path) -> dict:
+    result = fetch_usage_oauth(cred_path)
+    if "error" in result:
+        probed = probe_usage(cred_path)
+        if probed:
+            return probed
+    return result
+
+
+def fetch_usage_oauth(cred_path: Path, _retried: bool = False) -> dict:
     try:
         creds = json.loads(cred_path.read_text())
         token = creds["claudeAiOauth"]["accessToken"]
@@ -273,7 +337,7 @@ def fetch_usage(cred_path: Path, _retried: bool = False) -> dict:
         return {"error": f"no credentials ({e.__class__.__name__})"}
     if not _retried and expires < (time.time() + 300) * 1000:
         if refresh_credentials(cred_path):
-            return fetch_usage(cred_path, True)
+            return fetch_usage_oauth(cred_path, True)
         _retried = True  # refresh token dead: don't try again on the 401
 
     req = urllib.request.Request(
@@ -288,7 +352,7 @@ def fetch_usage(cred_path: Path, _retried: bool = False) -> dict:
             data = json.load(r)
     except urllib.error.HTTPError as e:
         if e.code == 401 and not _retried and refresh_credentials(cred_path):
-            return fetch_usage(cred_path, True)
+            return fetch_usage_oauth(cred_path, True)
         result = {"error": f"http {e.code}", "http_status": e.code}
         if e.code == 429:
             result["retry_after"] = parse_retry_after(e.headers)
