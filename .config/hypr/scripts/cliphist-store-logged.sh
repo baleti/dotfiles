@@ -249,11 +249,16 @@ if (( $(stat -c %s "$tmp") > OVERFLOW_MIN )); then
         trap 'rm -f "$tmp" "$store_src"' EXIT
     fi
 fi
+prev_id=$(cliphist list 2>/dev/null | head -1 | cut -f1)
 cliphist store < "$store_src"
 
 id=$(cliphist list 2>/dev/null | head -1 | cut -f1)
 new_id=""
-if [[ "$id" =~ ^[0-9]+$ ]]; then
+# cliphist silently drops whitespace-only text (e.g. a lone newline), leaving
+# the previous entry on top. Without the id-changed check we attributed that
+# dropped content's hash to the previous entry (an image), so activating the
+# image from the picker re-served "\n" instead (2026-12-05).
+if [[ "$id" =~ ^[0-9]+$ && "$id" != "$prev_id" ]]; then
     new_id="$id"
     printf '%s\t%s\n' "$(date +%s)" "$id" >> "$LOG"
 fi
