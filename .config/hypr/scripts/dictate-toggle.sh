@@ -75,20 +75,33 @@ if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
             "http://$HOST:$PORT/stt/transcribe?model=$MODEL")
         text=$(printf '%s' "$resp" | jq -r '.text // empty' 2>/dev/null)
     fi
-    rm -f "$RAWFILE" "$OUTFILE" "$RCFILE"
-
+    HIST="${XDG_DATA_HOME:-$HOME/.local/share}/dictate/history"
+    mkdir -p "$HIST"
+    stamp=$(date +%Y%m%d-%H%M%S)
     if [ -z "$text" ]; then
-        notify-send -u critical -r 9171 "Dictate" "Transcription failed or heard nothing"
+        # Never lose the recording: keep the audio so it can be re-transcribed.
+        [ -s "$RAWFILE" ] && mv "$RAWFILE" "$HIST/$stamp.failed.raw"
+        rm -f "$OUTFILE" "$RCFILE"
+        notify-send -u critical -r 9171 -a Dictate "Dictate" "Transcription failed or heard nothing (audio kept: $HIST/$stamp.failed.raw)"
         exit 0
     fi
+    rm -f "$RAWFILE" "$OUTFILE" "$RCFILE"
+    # Fail-safe 1: the text is on disk before anything else can go wrong.
+    printf '%s\n' "$text" > "$HIST/$stamp.txt"
 
     # Paste in one go (2026-12-02: typing long passages char by char with
     # wtype took ages). Not `wtype -M ctrl -k v` -- see the keycode-remap
     # note at the top -- but Hyprland's own send_shortcut, which hands the
     # chord straight to the focused window without going through binds.
     # Terminals paste on Ctrl+Shift+V.
-    printf '%s' "$text" | wl-copy
-    sleep 0.05
+    # Fail-safe 2: copy, then read it back; retry, and also push it into the
+    # clipboard history directly so it survives even if the copy is lost.
+    for try in 1 2 3 4 5; do
+        printf '%s' "$text" | wl-copy
+        sleep 0.1
+        [ "$(wl-paste -n 2>/dev/null)" = "$text" ] && break
+    done
+    printf '%s' "$text" | cliphist store 2>/dev/null
     class=$(hyprctl activewindow -j 2>/dev/null | jq -r '.class // empty')
     case "$class" in
         Alacritty|alacritty|foot|footclient|kitty|*[Tt]erm*|*wezterm*|*ghostty*) mods="CTRL SHIFT" key=V ;;
@@ -112,5 +125,5 @@ else
         bluez_*) what="headset mic" ;;
         *)       what="mic" ;;
     esac
-    notify-send -t 0 -u critical -r 9171 "Dictate" "◌ Waiting for $what… don't speak yet"
+    notify-send -t 0 -u critical -r 9171 -a Dictate "Dictate" "◌ Waiting for $what… don't speak yet"
 fi

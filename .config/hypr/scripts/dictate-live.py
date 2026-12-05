@@ -27,6 +27,10 @@ def frame(opcode, payload=b""):
     mask = os.urandom(4)
     return hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
 
+send_lock = threading.Lock()
+def ssend(sock, data):
+    with send_lock: sock.sendall(data)
+
 def recvn(sock, n):
     buf = b""
     while len(buf) < n:
@@ -44,7 +48,11 @@ def read_msg(sock):
         elif n == 127: n = struct.unpack(">Q", recvn(sock, 8))[0]
         p = recvn(sock, n)
         if op == 8: raise EOFError
-        if op in (9, 10): continue
+        # The server pings every 20s and drops the connection after 20s without
+        # a pong -- exactly the 40s after which live partials used to stop.
+        if op == 9:
+            ssend(sock, frame(10, p)); continue
+        if op == 10: continue
         if op in (1, 2): op0 = op
         data += p
         if b1 & 0x80: return op0, data
@@ -155,7 +163,7 @@ with open(rawfile, "wb") as raw:
         raw.write(d); raw.flush()
         pend += d
         if len(pend) >= SEND and state["ready"] and not state["failed"]:
-            try: sock.sendall(frame(2, pend)); pend = b""
+            try: ssend(sock, frame(2, pend)); pend = b""
             except Exception: state["failed"] = True
 ct.join(5)
 # Stopped: last card update is "Transcribing…" (with the text so far); the
@@ -165,8 +173,8 @@ with note_cv:
     note["closed"] = True
     note_cv.notify()
 try:
-    if pend and state["ready"] and not state["failed"]: sock.sendall(frame(2, pend))
-    if state["ready"] and not state["failed"]: sock.sendall(frame(1, json.dumps({"type": "end"}).encode()))
+    if pend and state["ready"] and not state["failed"]: ssend(sock, frame(2, pend))
+    if state["ready"] and not state["failed"]: ssend(sock, frame(1, json.dumps({"type": "end"}).encode()))
 except Exception:
     state["failed"] = True
 deadline = time.time() + 30

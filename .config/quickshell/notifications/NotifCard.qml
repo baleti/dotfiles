@@ -237,9 +237,11 @@ Rectangle {
                 if (lastText !== "" && bodyText.text !== lastText) updated = true;
                 lastText = bodyText.text;
             }
-            onImplicitHeightChanged: if (updated && !root.sliced && bodyFlick.follow) Qt.callLater(() => {
-                bodyFlick.contentY = Math.max(0, bodyFlick.contentHeight - bodyFlick.height);
-            })
+            onImplicitHeightChanged: {
+                if (updated && !root.sliced && bodyFlick.follow) Qt.callLater(() => {
+                    bodyFlick.contentY = Math.max(0, bodyFlick.contentHeight - bodyFlick.height);
+                });
+            }
         }
     }
 

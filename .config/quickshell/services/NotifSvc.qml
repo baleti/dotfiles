@@ -125,8 +125,11 @@ Singleton {
     readonly property string focusedMonitorName: Hyprland.focusedMonitor?.name ?? ""
     readonly property var orderedMonitors: {
         const seq = [];
-        if (root.focusedMonitorName.length > 0)
-            seq.push(root.focusedMonitorName);
+        // While dictation's live transcript is up its monitor stays pinned,
+        // instead of following the mouse between screens.
+        const first = root.liveHost.length > 0 ? root.liveHost : root.focusedMonitorName;
+        if (first.length > 0)
+            seq.push(first);
         for (const m of root.overflowMonitors) {
             if (seq.indexOf(m) < 0)
                 seq.push(m);
@@ -233,7 +236,11 @@ Singleton {
     // Shared scroll state of the live transcript: all columns follow it.
     property real liveBase: 0
     property bool liveFollow: true
-    onLiveNotificationChanged: if (!root.liveNotification) { root.liveBase = 0; root.liveFollow = true; }
+    property string liveHost: ""
+    onLiveNotificationChanged: {
+        if (!root.liveNotification) { root.liveBase = 0; root.liveFollow = true; root.liveHost = ""; }
+        else if (root.liveHost === "") root.liveHost = root.focusedMonitorName;
+    }
 
     // Monitors the live transcript flows across, in column order: the one
     // hosting the card first, then every other NON-embedded monitor (eDP*).
