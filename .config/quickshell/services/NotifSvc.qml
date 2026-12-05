@@ -221,6 +221,41 @@ Singleton {
         onTriggered: root.currentPage = (root.currentPage + 1) % root.pages.length
     }
 
+    // Dictation's live transcript (the one card whose body streams in place).
+    readonly property var liveNotification: {
+        for (let i = 0; i < popups.count; i++) {
+            const n = popups.get(i).n;
+            if ((n.app_name ?? "") === "Dictate")
+                return n;
+        }
+        return null;
+    }
+    // Monitors the live transcript flows across, in column order: the one
+    // hosting the card first, then every other NON-embedded monitor (eDP*).
+    // A single entry means plain scrolling inside the one card.
+    readonly property var liveColumns: {
+        const live = root.liveNotification;
+        if (!live || root.pages.length === 0)
+            return [];
+        const page = root.pages[Math.min(root.currentPage, root.pages.length - 1)];
+        let host = "";
+        for (const m of Object.keys(page)) {
+            if ((page[m] ?? []).some(n => n.id === live.id)) { host = m; break; }
+        }
+        if (host === "")
+            return [];
+        const cols = [host];
+        const names = [];
+        for (const sc of Quickshell.screens)
+            names.push(sc.name);
+        // monitors.json order first, then any other connected screen.
+        for (const m of root.overflowMonitors.concat(names)) {
+            if (names.indexOf(m) >= 0 && cols.indexOf(m) < 0 && !m.startsWith("eDP"))
+                cols.push(m);
+        }
+        return cols;
+    }
+
     // What NotifLayer on `monitorName` should show right now.
     function cardsFor(monitorName) {
         if (root.pages.length === 0)

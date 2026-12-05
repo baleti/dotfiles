@@ -26,6 +26,14 @@ Rectangle {
     // every other body stays capped at 260px.
     property real availableHeight: 0
     // Dictation's live transcript always grows, even before its first update lands.
+    // Column of the live transcript this card renders (0 = the host card),
+    // out of sliceCount. With sliceCount > 1 the body is cut into screen-high
+    // slices, one per monitor; the last column follows the newest text.
+    property int sliceIndex: 0
+    property int sliceCount: 1
+    readonly property bool sliced: live && sliceCount > 1
+    readonly property bool columnNeeded: sliceIndex === 0
+        || bodyText.implicitHeight > sliceIndex * Math.max(260, availableHeight - 80)
     readonly property bool live: (notification.app_name ?? "") === "Dictate"
 
     readonly property int urgency: notification.urgency ?? 1
@@ -173,12 +181,35 @@ Rectangle {
         // the action buttons, if any).
         readonly property real fillCap: root.availableHeight - y - 12
             - (buttons.visible ? buttons.height + 8 : 0)
-        height: Math.min(bodyText.implicitHeight,
-            (bodyText.updated || root.live) && root.availableHeight > 0 ? Math.max(260, fillCap) : 260)
+        readonly property real cap: (bodyText.updated || root.live) && root.availableHeight > 0
+            ? Math.max(260, fillCap) : 260
+        height: root.sliced
+            ? Math.max(0, Math.min(cap, bodyText.implicitHeight - root.sliceIndex * cap))
+            : Math.min(bodyText.implicitHeight, cap)
         visible: bodyText.text.length > 0
         contentHeight: bodyText.implicitHeight
         clip: true
-        interactive: contentHeight > height
+        interactive: !root.sliced && contentHeight > height
+        Binding {
+            target: bodyFlick
+            property: "contentY"
+            when: root.sliced
+            value: root.sliceIndex === root.sliceCount - 1
+                ? Math.max(root.sliceIndex * bodyFlick.cap, bodyText.implicitHeight - bodyFlick.cap)
+                : root.sliceIndex * bodyFlick.cap
+        }
+        property bool follow: true
+        onContentYChanged: if (!root.sliced)
+            follow = contentY >= contentHeight - height - 4
+        // Explicit wheel handling so a long transcript always scrolls.
+        WheelHandler {
+            enabled: !root.sliced
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: event => {
+                const max = Math.max(0, bodyFlick.contentHeight - bodyFlick.height);
+                bodyFlick.contentY = Math.max(0, Math.min(max, bodyFlick.contentY - event.angleDelta.y / 2));
+            }
+        }
         boundsBehavior: Flickable.StopAtBounds
 
         Text {
@@ -202,7 +233,7 @@ Rectangle {
                 if (lastText !== "" && bodyText.text !== lastText) updated = true;
                 lastText = bodyText.text;
             }
-            onImplicitHeightChanged: if (updated) Qt.callLater(() => {
+            onImplicitHeightChanged: if (updated && !root.sliced && bodyFlick.follow) Qt.callLater(() => {
                 bodyFlick.contentY = Math.max(0, bodyFlick.contentHeight - bodyFlick.height);
             })
         }

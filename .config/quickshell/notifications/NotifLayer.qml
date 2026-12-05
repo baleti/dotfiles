@@ -58,6 +58,12 @@ PanelWindow {
         y: stack.y
         width: root.cards.length > 0 ? stack.width : 0
         height: root.cards.length > 0 ? stack.height : 0
+        Region {
+            x: contCard.x
+            y: contCard.y
+            width: contCard.visible ? contCard.width : 0
+            height: contCard.visible ? contCard.height : 0
+        }
     }
 
     // root.cards is a fresh JS array every time NotifSvc.pages recomputes --
@@ -144,8 +150,26 @@ PanelWindow {
                 cornerRadius: root.cardRadius
                 // Room from this card's top to the screen's bottom gap.
                 availableHeight: root.height - stack.anchors.topMargin - y - stack.anchors.topMargin
+                sliceIndex: 0
+                sliceCount: Math.max(1, NotifSvc.liveColumns.length)
             }
         }
+    }
+
+    // Continuation column of dictation's live transcript on a non-host,
+    // non-embedded monitor: same card, showing the next screen-high slice.
+    readonly property int liveCol: NotifSvc.liveColumns.indexOf(root.screen.name)
+    NotifCard {
+        id: contCard
+        visible: root.liveCol >= 1 && NotifSvc.liveNotification !== null && columnNeeded
+        notification: NotifSvc.liveNotification ?? ({})
+        cardWidth: 360
+        cornerRadius: root.cardRadius
+        x: root.width - width - stack.anchors.rightMargin
+        y: stack.anchors.topMargin
+        availableHeight: root.height - 2 * stack.anchors.topMargin
+        sliceIndex: Math.max(1, root.liveCol)
+        sliceCount: Math.max(1, NotifSvc.liveColumns.length)
     }
 
     // Off-canvas (x is past the 400px-wide surface, so nothing here is ever
