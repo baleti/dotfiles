@@ -320,12 +320,13 @@ def probe_usage(cred_path: Path) -> dict | None:
 
 
 def fetch_usage(cred_path: Path) -> dict:
-    result = fetch_usage_oauth(cred_path)
-    if "error" in result:
-        probed = probe_usage(cred_path)
-        if probed:
-            return probed
-    return result
+    """Primary: rate-limit headers via the yearly token (no refresh-token
+    dependence, not subject to the IP-wide 429s of /api/oauth/usage).
+    Fallback: the usage endpoint with the stored/refreshed login."""
+    probed = probe_usage(cred_path)
+    if probed:
+        return probed
+    return fetch_usage_oauth(cred_path)
 
 
 def fetch_usage_oauth(cred_path: Path, _retried: bool = False) -> dict:
