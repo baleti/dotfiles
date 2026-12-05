@@ -230,6 +230,11 @@ Singleton {
         }
         return null;
     }
+    // Shared scroll state of the live transcript: all columns follow it.
+    property real liveBase: 0
+    property bool liveFollow: true
+    onLiveNotificationChanged: if (!root.liveNotification) { root.liveBase = 0; root.liveFollow = true; }
+
     // Monitors the live transcript flows across, in column order: the one
     // hosting the card first, then every other NON-embedded monitor (eDP*).
     // A single entry means plain scrolling inside the one card.

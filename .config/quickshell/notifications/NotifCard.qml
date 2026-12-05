@@ -31,9 +31,18 @@ Rectangle {
     // slices, one per monitor; the last column follows the newest text.
     property int sliceIndex: 0
     property int sliceCount: 1
-    readonly property bool sliced: live && sliceCount > 1
+    readonly property bool sliced: live
     readonly property bool columnNeeded: sliceIndex === 0
-        || bodyText.implicitHeight > sliceIndex * Math.max(260, availableHeight - 80)
+        || bodyText.implicitHeight > root.liveBase + sliceIndex * Math.max(260, availableHeight - 80)
+    // Shared scroll position of the live transcript (see NotifSvc): every
+    // column derives its slice from it, so they scroll in tandem.
+    readonly property real liveMaxBase: Math.max(0, bodyText.implicitHeight - sliceCount * bodyFlick.cap)
+    readonly property real liveBase: NotifSvc.liveFollow ? liveMaxBase : Math.min(NotifSvc.liveBase, liveMaxBase)
+    function liveScrollTo(v) {
+        const b = Math.max(0, Math.min(liveMaxBase, v));
+        NotifSvc.liveBase = b;
+        NotifSvc.liveFollow = b >= liveMaxBase - 4;
+    }
     readonly property bool live: (notification.app_name ?? "") === "Dictate"
 
     readonly property int urgency: notification.urgency ?? 1
@@ -184,7 +193,7 @@ Rectangle {
         readonly property real cap: (bodyText.updated || root.live) && root.availableHeight > 0
             ? Math.max(260, fillCap) : 260
         height: root.sliced
-            ? Math.max(0, Math.min(cap, bodyText.implicitHeight - root.sliceIndex * cap))
+            ? Math.max(0, Math.min(cap, bodyText.implicitHeight - root.liveBase - root.sliceIndex * cap))
             : Math.min(bodyText.implicitHeight, cap)
         visible: bodyText.text.length > 0
         contentHeight: bodyText.implicitHeight
@@ -194,21 +203,16 @@ Rectangle {
             target: bodyFlick
             property: "contentY"
             when: root.sliced
-            value: root.sliceIndex === root.sliceCount - 1
-                ? Math.max(root.sliceIndex * bodyFlick.cap, bodyText.implicitHeight - bodyFlick.cap)
-                : root.sliceIndex * bodyFlick.cap
+            value: root.liveBase + root.sliceIndex * bodyFlick.cap
         }
         property bool follow: true
         onContentYChanged: if (!root.sliced)
             follow = contentY >= contentHeight - height - 4
-        // Explicit wheel handling so a long transcript always scrolls.
+        // Wheel over any column of the live transcript scrolls them all.
         WheelHandler {
-            enabled: !root.sliced
+            enabled: root.sliced
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            onWheel: event => {
-                const max = Math.max(0, bodyFlick.contentHeight - bodyFlick.height);
-                bodyFlick.contentY = Math.max(0, Math.min(max, bodyFlick.contentY - event.angleDelta.y / 2));
-            }
+            onWheel: event => root.liveScrollTo(root.liveBase - event.angleDelta.y / 2)
         }
         boundsBehavior: Flickable.StopAtBounds
 
@@ -236,6 +240,37 @@ Rectangle {
             onImplicitHeightChanged: if (updated && !root.sliced && bodyFlick.follow) Qt.callLater(() => {
                 bodyFlick.contentY = Math.max(0, bodyFlick.contentHeight - bodyFlick.height);
             })
+        }
+    }
+
+    // Hover scrollbar for the live transcript: one handle spanning the whole
+    // text, identical on every column, draggable.
+    HoverHandler { id: cardHover }
+    Rectangle {
+        id: liveBar
+        readonly property real total: Math.max(1, bodyText.implicitHeight)
+        readonly property real view: root.sliceCount * bodyFlick.cap
+        visible: root.live && (cardHover.hovered || barDrag.pressed) && total > view
+        x: root.width - 9
+        y: bodyFlick.y
+        width: 5
+        height: bodyFlick.height
+        radius: 2.5
+        color: "#22ffffff"
+        Rectangle {
+            width: parent.width
+            radius: 2.5
+            color: barDrag.pressed ? Theme.text : Theme.textDim
+            y: root.liveBase / liveBar.total * liveBar.height
+            height: Math.max(20, Math.min(1, liveBar.view / liveBar.total) * liveBar.height)
+        }
+        MouseArea {
+            id: barDrag
+            anchors.fill: parent
+            anchors.leftMargin: -6
+            function go(my) { root.liveScrollTo(my / liveBar.height * liveBar.total - liveBar.view / 2); }
+            onPressed: mouse => go(mouse.y)
+            onPositionChanged: mouse => { if (pressed) go(mouse.y); }
         }
     }
 
