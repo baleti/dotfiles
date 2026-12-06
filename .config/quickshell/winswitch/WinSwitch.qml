@@ -298,7 +298,7 @@ PanelWindow {
     }
     // the bare account number: claude -> 1, claude6 -> 6 (as in the usage panel)
     function _acctNo(account) {
-        if (account === "claude-ksr") return "9"; // 9th account, matches the usage panel's acctIndex
+        if (account === "claude-ksr") return "ksr"; // KSR account, same label as the usage panel
         const d = String(account || "").replace(/\D/g, "");
         return d.length > 0 ? d : "1";
     }

@@ -321,6 +321,13 @@ Rectangle {
         return 0;
     }
 
+    // Display label: the dir number (claude -> 1, claude9 -> 9), "ksr" for the KSR account.
+    function acctLabel(account) {
+        if (account === "claude-ksr") return "ksr";
+        const d = String(account || "").replace(/\D/g, "");
+        return d.length > 0 ? d : "1";
+    }
+
     // Sessions across every account -- the total pill on the
     // tally line (request 2026-09-05).
     readonly property int totalSessionCount: {
@@ -663,7 +670,7 @@ Rectangle {
         // exact seconds as "<n>s": QueryDsl.compareFieldValues reads it as an age (direction inverted: /s/age = newest first)
         case "age": return [Math.max(0, Math.floor((Date.now() - (row.updated_at_ms || 0)) / 1000)) + "s"];
         case "path": return [root.shortCwd(row.cwd)];
-        case "account": return [account, String(root.acctIndex(account))];   // the name, or its number as in the account pills
+        case "account": return [account, root.acctLabel(account)];   // the name, or its number as in the account pills
         case "host": return [row.host || "host3"];
         case "tmux-session": return [row.tmux_session || ""];
         case "tmux-window": return [row.tmux_window || ""];
@@ -981,7 +988,7 @@ Rectangle {
         "status": "busy / wait / idle",
         "tokens": "context tokens used",
         "path": "working directory",
-        "account": "claude / claude2 / claude3 / claude4 / claude5 / claude6 / claude7 / claude-ksr",
+        "account": "claude / claude2 / claude3 / claude4 / claude5 / claude6 / claude7 / claude9 / ksr (claude-ksr)",
         "host": "host3 / host2 / host1 / wsl",
         "tmux-session": "tmux session id",
         "tmux-window": "tmux window id",
@@ -2197,7 +2204,7 @@ Rectangle {
                             id: acctSummaryName
                             visible: !acctLogo.isCodex
                             anchors.verticalCenter: parent.verticalCenter
-                            text: String(root.acctIndex(acctSummaryPill.modelData.account))
+                            text: root.acctLabel(acctSummaryPill.modelData.account)
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSize - 1
@@ -3284,7 +3291,7 @@ Rectangle {
                         // name via the shared cursor-following hint.
                         Text {
                             id: acctCell
-                            text: String(root.acctIndex(modelData.account))
+                            text: root.acctLabel(modelData.account)
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSize - 2
