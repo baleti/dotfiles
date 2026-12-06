@@ -1526,7 +1526,7 @@ def find_session_profile(session_id):
 
 
 ACCOUNT_NAMES = {".claude2": "claude2", ".claude3": "claude3", ".claude4": "claude4", ".claude5": "claude5",
-                 ".claude6": "claude6", ".claude7": "claude7", ".claude8": "claude8", ".claude-ksr": "claude-ksr"}
+                 ".claude6": "claude6", ".claude7": "claude7", ".claude9": "claude9", ".claude-ksr": "claude-ksr"}
 
 
 def account_name(profile):
