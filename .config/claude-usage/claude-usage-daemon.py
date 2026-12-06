@@ -87,8 +87,8 @@ ACCOUNTS = [
     ("claude5", Path.home() / ".claude5"),
     ("claude6", Path.home() / ".claude6"),
     ("claude7", Path.home() / ".claude7"),
-    ("claude9", Path.home() / ".claude9"),
     ("claude-ksr", Path.home() / ".claude-ksr"),
+    ("claude9", Path.home() / ".claude9"),
 ]
 
 STATE_DIR = Path.home() / ".cache" / "claude-usage"
