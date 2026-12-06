@@ -269,7 +269,7 @@ QtObject {
     // (gdrive: etc.) are otherwise out of scope for local disk usage (see
     // memory) but the user does want specific ones surfaced here.
     property var _localUsage: []
-    readonly property var diskUsage: _localUsage.concat(_rcloneUsage)
+    readonly property var diskUsage: _localUsage.concat(_rcloneUsage, _hostUsage)
     readonly property real rootUsagePct: {
         for (const d of root.diskUsage)
             if (d.name === "/")
@@ -474,6 +474,29 @@ QtObject {
         repeat: true
         triggeredOnStart: true
         onTriggered: if (!root.rcloneProc.running) root.rcloneProc.running = true;
+    }
+
+    // host2's root filesystem over ssh (2026-12-06), polled every 30 min --
+    // slower than the other rows. Plain killable ssh child, no FUSE.
+    property var _hostUsage: []
+    readonly property Process hostUsageProc: Process {
+        command: ["timeout", "-k", "2", "30", "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "host2", "df -B1 --output=size,used /"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const f = text.trim().split("\n").pop().trim().split(/\s+/);
+                const total = Number(f[0]), used = Number(f[1]);
+                if (!(total > 0) || isNaN(used)) return;   // keep last reading
+                const pc = 100 * used / total;
+                root._hostUsage = [{ name: "ssh:host2", pcent: pc, label: root._fmtUsage(pc, used, total) }];
+            }
+        }
+    }
+    readonly property Timer hostUsageTimer: Timer {
+        interval: 1800000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: if (!root.hostUsageProc.running) root.hostUsageProc.running = true;
     }
 
     readonly property Timer diskUsageTimer: Timer {
