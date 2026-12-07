@@ -28,6 +28,7 @@ Singleton {
     // Kept out of `accounts` since everything indexing that list (acct
     // column, session grouping) assumes ~/.claude* accounts only.
     property var codex: null
+    property var codexKsr: null
     // {account: [{pid, status, cwd, tmux, updated_at_ms, context_tokens,
     //   last_output_tokens}]} -- up to 6 most-recently-active live `claude`
     // processes per account (of routinely 20-40 alive at once here, almost
@@ -52,6 +53,7 @@ Singleton {
                 const d = JSON.parse(stateFile.text());
                 root.accounts = d.accounts || [];
                 root.codex = d.codex || null;
+                root.codexKsr = d.codex_ksr || null;
                 root.sessions = d.sessions || ({});
                 root.pollMode = d.poll_mode || "";
                 root.pollIntervalS = d.poll_interval_s || 0;

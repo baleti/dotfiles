@@ -988,6 +988,7 @@ def write_state(accounts_data: list, sessions_data: dict, mode: str, interval: i
         "accounts": expire_reset_windows(accounts_data),
         "sessions": sessions_data,
         "codex": expire_reset_windows([dict(_codex_row)])[0] if _codex_row else None,
+        "codex_ksr": expire_reset_windows([dict(_codex_ksr_row)])[0] if _codex_ksr_row else None,
         "poll_mode": mode,
         "poll_interval_s": interval,
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -1241,15 +1242,17 @@ _fetch_shared = {
 
 
 CODEX_AUTH = Path.home() / ".codex" / "auth.json"
+CODEX_KSR_AUTH = Path.home() / ".codex-ksr" / "auth.json"
 CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 CODEX_TOKEN_URL = "https://auth.openai.com/oauth/token"
 CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 # Latest codex row ({account: "codex", session_pct, ...}) for write_state;
 # stays out of ACCOUNTS since there are no ~/.codex sessions to list.
 _codex_row: dict = {}
+_codex_ksr_row: dict = {}
 
 
-def _codex_refresh(auth: dict) -> None:
+def _codex_refresh(auth: dict, auth_path: Path = CODEX_AUTH) -> None:
     """Same refresh-token grant the codex CLI does; the refresh token
     rotates, so the new set is written straight back to auth.json."""
     body = json.dumps({
@@ -1264,13 +1267,13 @@ def _codex_refresh(auth: dict) -> None:
         if new.get(k):
             auth["tokens"][k] = new[k]
     auth["last_refresh"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    tmp = CODEX_AUTH.with_suffix(".json.tmp")
+    tmp = auth_path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(auth, indent=2))
     tmp.chmod(0o600)
-    tmp.replace(CODEX_AUTH)
+    tmp.replace(auth_path)
 
 
-def fetch_codex() -> dict:
+def fetch_codex(auth_path: Path = CODEX_AUTH) -> dict:
     def get(auth):
         t = auth["tokens"]
         req = urllib.request.Request(CODEX_USAGE_URL, headers={
@@ -1281,13 +1284,13 @@ def fetch_codex() -> dict:
         with urllib.request.urlopen(req, timeout=10) as r:
             return json.load(r)
     try:
-        auth = json.loads(CODEX_AUTH.read_text())
+        auth = json.loads(auth_path.read_text())
         try:
             data = get(auth)
         except urllib.error.HTTPError as e:
             if e.code != 401:
                 raise
-            _codex_refresh(auth)
+            _codex_refresh(auth, auth_path)
             data = get(auth)
     except Exception as e:
         return {"error": f"{e.__class__.__name__}: {e}"}
@@ -1384,6 +1387,18 @@ def fetch_loop() -> None:
         else:
             _codex_row.clear()
             _codex_row.update(res, account="codex")
+
+        if CODEX_KSR_AUTH.exists():
+            time.sleep(ACCOUNT_STAGGER)
+            res = fetch_codex(CODEX_KSR_AUTH)
+            if "error" in res:
+                log(f"codex_ksr: {res['error']}")
+                prev = dict(_codex_ksr_row) if _codex_ksr_row.get("session_pct") is not None else {}
+                _codex_ksr_row.clear()
+                _codex_ksr_row.update(prev, account="codex_ksr", error=res["error"], stale=bool(prev))
+            else:
+                _codex_ksr_row.clear()
+                _codex_ksr_row.update(res, account="codex_ksr")
 
         next_fetch = time.time() + interval
 

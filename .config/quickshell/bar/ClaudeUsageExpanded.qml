@@ -2147,7 +2147,7 @@ Rectangle {
             // several lines instead of widening the panel.)
             Repeater {
                 id: acctPillsRepeater
-                model: ClaudeUsageSvc.codex ? ClaudeUsageSvc.accounts.concat([ClaudeUsageSvc.codex]) : ClaudeUsageSvc.accounts
+                model: ClaudeUsageSvc.accounts.concat(ClaudeUsageSvc.codex ? [ClaudeUsageSvc.codex] : [], ClaudeUsageSvc.codexKsr ? [ClaudeUsageSvc.codexKsr] : [])
                 onItemAdded: root.recalcPillsWidth()
                 onItemRemoved: root.recalcPillsWidth()
 
@@ -2181,7 +2181,7 @@ Rectangle {
                         // the Claude accounts; codex is just its logo.
                         Item {
                             id: acctLogo
-                            readonly property bool isCodex: acctSummaryPill.modelData.account === "codex"
+                            readonly property bool isCodex: String(acctSummaryPill.modelData.account).indexOf("codex") === 0
                             anchors.verticalCenter: parent.verticalCenter
                             width: isCodex ? 22 : 13
                             height: isCodex ? 22 : 13
@@ -2202,9 +2202,9 @@ Rectangle {
                         }
                         Text {
                             id: acctSummaryName
-                            visible: !acctLogo.isCodex
+                            visible: !acctLogo.isCodex || acctSummaryPill.modelData.account === "codex_ksr"
                             anchors.verticalCenter: parent.verticalCenter
-                            text: root.acctLabel(acctSummaryPill.modelData.account)
+                            text: acctLogo.isCodex ? "ksr" : root.acctLabel(acctSummaryPill.modelData.account)
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSize - 1
