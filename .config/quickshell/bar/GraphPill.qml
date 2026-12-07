@@ -1560,7 +1560,9 @@ Rectangle {
         visible: root.hoverTipActive && !!root.hoverSnap
                  && (root.hoverSnap.procs ? root.hoverSnap.procs.length : 0) > 0
         z: 100
-        width: 250
+        // Grow to fit the longest process line (full command, no elision);
+        // 250 floor, 1100 cap so a pathological cmdline can't span the screen.
+        width: Math.min(1100, Math.max(250, hoverTipCol.implicitWidth + 16))
         height: hoverTipCol.implicitHeight + 16
         // Vertically centred on the cursor (Graph coords mapped into this
         // pill's). No edge clamp -- overflowing the panel onto the background is
