@@ -155,8 +155,8 @@ namespace SearchApp
                     var w = new FileSystemWatcher(r) { IncludeSubdirectories = true, InternalBufferSize = 65536, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size };
                     w.Created += (s, e) => Queue(e.FullPath, true);
                     w.Changed += (s, e) => Queue(e.FullPath, false);
-                    w.Deleted += (s, e) => { Pend o; due.TryRemove(e.FullPath, out o); Del(e.FullPath); };
-                    w.Renamed += (s, e) => { Del(e.OldFullPath); Queue(e.FullPath, true); };
+                    w.Deleted += (s, e) => { Pend o; due.TryRemove(e.FullPath, out o); Del(e.FullPath); Touch(e.FullPath); };
+                    w.Renamed += (s, e) => { Del(e.OldFullPath); Queue(e.FullPath, true); Touch(e.OldFullPath); Touch(e.FullPath); };
                     string root = r;
                     w.Error += (s, e) =>
                     {
@@ -175,9 +175,70 @@ namespace SearchApp
 
         void Queue(string path, bool walk)
         {
+            Touch(path);
             string n = Path.GetFileName(path);
             if (path.IndexOf("$RECYCLE.BIN", StringComparison.OrdinalIgnoreCase) >= 0 || path.IndexOf("System Volume Information", StringComparison.OrdinalIgnoreCase) >= 0 || n.StartsWith("~$")) return;
             due.AddOrUpdate(path, new Pend { At = DateTime.UtcNow, Walk = walk }, (k, o) => new Pend { At = o.At, Walk = o.Walk || walk, Tries = o.Tries });
+        }
+
+
+        // ---- folder reconcile: make the catalog match what is really in a folder, whatever order the events arrived in ----
+        // A rename/move over SMB can arrive out of order or duplicated, so trusting single events left stale or missing rows.
+        // After a folder has been quiet for 3 s its direct children are listed once (one directory query, no per-file calls) and
+        // sent as puts (only the ones that changed since last sent) plus a "dirsync" with the names, so host3 drops the rest.
+        // Load limits: at most 1 listing per folder per 30 s, at most 2 listings per tick, folders over 3000 entries are skipped.
+        readonly ConcurrentDictionary<string, DateTime> reconDue = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, DateTime> reconLast = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, string> sent = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        void Touch(string path)
+        {
+            string d; try { d = Path.GetDirectoryName(path); } catch { return; }
+            if (string.IsNullOrEmpty(d) || d.Length < 4) return;
+            if (path.IndexOf("$RECYCLE.BIN", StringComparison.OrdinalIgnoreCase) >= 0 || path.IndexOf("System Volume Information", StringComparison.OrdinalIgnoreCase) >= 0) return;
+            reconDue[d] = DateTime.UtcNow;
+        }
+        void Reconcile(DateTime now)
+        {
+            int done = 0;
+            foreach (var kv in reconDue.ToArray())
+            {
+                if (done >= 2) break;
+                if ((now - kv.Value).TotalSeconds < 3) continue;
+                DateTime last; if (reconLast.TryGetValue(kv.Key, out last) && (now - last).TotalSeconds < 30) continue;
+                DateTime v; if (!reconDue.TryRemove(kv.Key, out v)) continue;
+                reconLast[kv.Key] = now; done++;
+                if (reconLast.Count > 20000) reconLast.Clear();
+                try
+                {
+                    var di = new DirectoryInfo(kv.Key);
+                    if (!di.Exists) { Del(kv.Key); continue; }
+                    var names = new List<string>(); int n = 0;
+                    foreach (var fi in di.EnumerateFileSystemInfos())
+                    {
+                        if (++n > 3000) { names = null; break; }
+                        names.Add(fi.Name);
+                        bool isDir = (fi.Attributes & FileAttributes.Directory) != 0;
+                        bool link = (fi.Attributes & FileAttributes.ReparsePoint) != 0;
+                        long? size = isDir ? (long?)null : (link ? 0 : ((FileInfo)fi).Length);
+                        string kind = isDir ? "dir" : (link ? "link" : "file");
+                        string sig = (size.HasValue ? size.Value.ToString() : "") + "/" + fi.LastWriteTimeUtc.Ticks + kind;
+                        string full = fi.FullName; string old;
+                        if (sent.TryGetValue(full, out old) && old == sig) continue;
+                        Put(full, size, fi.LastWriteTimeUtc, kind);
+                        if (sent.Count > 200000) sent.Clear();
+                        sent[full] = sig;
+                    }
+                    if (names == null) { Log("reconcile skipped (over 3000 entries): " + kv.Key); continue; }
+                    string wp = ToWsl(kv.Key);
+                    if (wp != null)
+                    {
+                        var sb = new StringBuilder("{\"op\":\"dirsync\",\"p\":" + J(wp) + ",\"n\":[");
+                        for (int i = 0; i < names.Count; i++) { if (i > 0) sb.Append(','); sb.Append(J(names[i])); }
+                        Emit(sb.Append("]}").ToString());
+                    }
+                }
+                catch (Exception) { reconDue[kv.Key] = DateTime.UtcNow; }   // not readable right now: try again later
+            }
         }
 
         void Tick()
@@ -185,6 +246,7 @@ namespace SearchApp
             var now = DateTime.UtcNow;
             if ((now - lastHb).TotalSeconds >= 30) { lastHb = now; Emit("{\"hb\":1}"); }
             if ((now - lastEnsure).TotalSeconds >= 30) { lastEnsure = now; lock (watchers) Ensure(true); }
+            Reconcile(now);
             foreach (var kv in due.ToArray())
             {
                 if ((now - kv.Value.At).TotalMilliseconds < 1200) continue;       // wait until the file stops changing

@@ -51,6 +51,25 @@ class RemoteSync(catalog.SourceStore):
             (path, path + "/", path + "0", self.sid))])
         self.touched.add(path)
 
+def _dirsync(self, path, names):
+    """The folder now holds exactly `names`: drop every direct child of it (and its subtree) that is not listed."""
+    keep = set(names)
+    n = self.db.execute("SELECT COUNT(*) FROM (SELECT 1 FROM entries e WHERE e.path>=? AND e.path<? LIMIT 20001)", (path + "/", path + "0")).fetchone()[0]
+    if n > 20000:           # huge subtree: not worth a scan per event; the rare full walk covers it
+        return
+    rows = self.db.execute(
+        "SELECT DISTINCT e.path FROM entries e WHERE e.path>=? AND e.path<? AND EXISTS "
+        "(SELECT 1 FROM entry_sources es WHERE es.entry_id=e.id AND es.source_id=?)",
+        (path + "/", path + "0", self.sid)).fetchall()
+    gone = set()
+    for (p,) in rows:
+        child = p[len(path) + 1:].split("/", 1)[0]
+        if child not in keep:
+            gone.add(path + "/" + child)
+    for g in gone:
+        self.delprefix(g)
+RemoteSync.dirsync = _dirsync
+
 class HostWatch:
     def __init__(self):
         self.db = catalog.connect()
@@ -89,6 +108,8 @@ class HostWatch:
                     store.delete(path)
                 elif kind == "delprefix":
                     store.delprefix(path)
+                elif kind == "dirsync":
+                    store.dirsync(path, op.get("n") or [])
             self.db.commit()
         except Exception:
             self.db.rollback()
