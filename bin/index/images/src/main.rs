@@ -3376,6 +3376,24 @@ fn split_dir(p: &str) -> (String, String) {
     }
 }
 
+/// Display-only prefix rewrite from the git-excluded ~/.config/indexes/win-display.txt, one `server-prefix=>Windows prefix`
+/// per line (e.g. a mounted share shown as its drive letter). A matching directory is shown with backslashes.
+fn win_display(dir: &str) -> String {
+    static MAP: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    let map = MAP.get_or_init(|| {
+        let p = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/indexes/win-display.txt"));
+        let txt = p.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        txt.lines().filter_map(|l| l.split_once("=>")).map(|(a, b)| (a.trim().to_string(), b.trim().to_string())).filter(|(a, _)| !a.is_empty()).collect()
+    });
+    for (pre, win) in map {
+        let p = pre.trim_end_matches('/');
+        if dir == p || dir.starts_with(&format!("{p}/")) {
+            return format!("{}{}", win, dir[p.len()..].trim_start_matches('/').replace('/', "\\"));
+        }
+    }
+    dir.to_string()
+}
+
 fn short_name(remote: &str) -> String {
     // "gdrive-crypt:photos/<folder>/<file>.jpg" -> "photos/<folder>/<file>.jpg"
     remote.split_once(':').map(|(_, p)| p.trim_start_matches('/')).unwrap_or(remote).to_string()
@@ -4824,6 +4842,7 @@ impl eframe::App for App {
                             let y = rect.center().y;
                             let short = short_name(&h.remote);
                             let (dir, base) = split_dir(&short);
+                            let dir = win_display(&dir);
                             let txt = if selected { pal.text } else { pal.text.gamma_multiply(0.85) };
                             let dim = pal.dim;
                             let painter = ui.painter();
