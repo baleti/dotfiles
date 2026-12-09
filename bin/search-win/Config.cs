@@ -12,6 +12,8 @@ namespace SearchApp
     {
         public string Server = "http://127.0.0.1:8795";
         public List<string[]> PathMap = new List<string[]>();
+        /// <summary>Extra Windows prefix -> server prefix pairs ("winAlias" in config.json), for drives the pathMap does not cover.</summary>
+        public List<string[]> WinAlias = new List<string[]>();
         public double Thumb = 16;
         public Dictionary<string, double> Cw = new Dictionary<string, double>();
         public WinState Window = new WinState();
@@ -38,6 +40,8 @@ namespace SearchApp
                 if (d.TryGetValue("server", out v) && v is string && ((string)v).Length > 0) c.Server = ((string)v).TrimEnd('/');
                 if (d.TryGetValue("pathMap", out v) && v is object[])
                     foreach (var e in (object[])v) { var a = e as object[]; if (a != null && a.Length == 2) c.PathMap.Add(new[] { Convert.ToString(a[0]), Convert.ToString(a[1]) }); }
+                if (d.TryGetValue("winAlias", out v) && v is object[])
+                    foreach (var e in (object[])v) { var a = e as object[]; if (a != null && a.Length == 2) c.WinAlias.Add(new[] { Convert.ToString(a[0]), Convert.ToString(a[1]) }); }
                 if (d.TryGetValue("thumb", out v)) c.Thumb = Math.Min(800, Math.Max(16, Convert.ToDouble(v)));
                 if (d.TryGetValue("cw", out v) && v is Dictionary<string, object>)
                     foreach (var kv in (Dictionary<string, object>)v) c.Cw[kv.Key] = Convert.ToDouble(kv.Value);
@@ -70,6 +74,7 @@ namespace SearchApp
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 var d = new Dictionary<string, object>();
                 d["server"] = Server;
+                if (WinAlias.Count > 0) d["winAlias"] = WinAlias.Select(p => (object)new object[] { p[0], p[1] }).ToArray();
                 d["pathMap"] = PathMap.Select(p => (object)new object[] { p[0], p[1] }).ToArray();
                 d["thumb"] = Math.Round(Thumb);
                 d["cw"] = Cw.ToDictionary(k => k.Key, k => (object)k.Value);
@@ -98,6 +103,28 @@ namespace SearchApp
                 File.Move(tmp, path);
             }
             catch { }
+        }
+
+        /// <summary>A pasted absolute Windows path (drive or UNC, optionally quoted) becomes a quoted phrase of the server path it is
+        /// mounted at (winAlias first, then the pathMap read backwards). A path under no known mount falls back to its last segment.
+        /// Anything that is not a Windows path is returned unchanged.</summary>
+        public string WindowsPathToQuery(string q)
+        {
+            if (q == null) return q;
+            string t = q.Trim().Trim('"').Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(t, @"^([A-Za-z]:\\|\\\\[^\\]+\\)")) return q;
+            t = t.TrimEnd('\\');
+            var pairs = new List<string[]>(WinAlias);
+            foreach (var m in PathMap) pairs.Add(new[] { m[1], m[0] });
+            string best = null; int bl = -1;
+            foreach (var m in pairs)
+            {
+                string w = m[0].TrimEnd('\\');
+                if (w.Length > bl && (t.Length == w.Length || t.Length > w.Length && t[w.Length] == '\\') && t.StartsWith(w, StringComparison.OrdinalIgnoreCase))
+                { bl = w.Length; best = m[1].TrimEnd('/') + "/" + t.Substring(w.Length).TrimStart('\\').Replace('\\', '/'); }
+            }
+            if (best != null) return "\"" + best.TrimEnd('/') + "\"";
+            int i = t.LastIndexOf('\\'); return i >= 0 && i < t.Length - 1 ? "\"" + t.Substring(i + 1) + "\"" : q;
         }
 
         /// <summary>Windows path for a server path, or null if it is not under a mapped prefix.</summary>

@@ -36,6 +36,7 @@ app uses the server above and an empty drive map (every file is then downloaded 
 
 * `pathMap`: results whose server path starts with the first value are opened in place through the Windows drive. Everything
   else is downloaded through the API to `%TEMP%\SearchApp` (copies older than 7 days are removed at start) and then opened.
+* `winAlias`: optional extra `[["V:\\00 Projects\\","/mnt/ksr/m/PROJECTS/"]]` pairs. Pasting an absolute Windows path (drive or UNC, quoted or not) into the query box searches the server path it is mounted at: `winAlias` first, then `pathMap` read backwards. A path under no mount searches its file name.
 * `dangerousExt`: opening one of these asks for confirmation first.
 
 ## Testing without a visible window

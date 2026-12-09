@@ -180,7 +180,7 @@ namespace SearchApp
         public void Send(string query)
         {
             debounce.Stop();
-            sent = query; seq++; busy = true; busySince = DateTime.UtcNow; verSeen = ver; fresh = true;
+            sent = Cfg.WindowsPathToQuery(query); seq++; busy = true; busySince = DateTime.UtcNow; verSeen = ver; fresh = true;
             inflight.Clear(); FetchPage(0, true); UpdateStatus();
         }
         public void RefreshInPlace()
