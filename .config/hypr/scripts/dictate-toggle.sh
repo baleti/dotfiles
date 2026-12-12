@@ -110,12 +110,16 @@ if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     esac
     case "$class" in
         com.freerdp.*|xfreerdp|*[Ff]reerdp*|*[Rr]emmina*)
-            # RDP clients read modifier state from real key events and the remote
-            # clipboard needs a moment to learn the new local clipboard. A
-            # back-to-back ctrl+v chord arrived as a bare "v" (ctrl dropped), so:
-            # let the clipboard format list sync, then hold ctrl with real delays.
-            sleep 0.6
-            wtype -s 150 -M ctrl -s 150 -k v -s 150 -m ctrl
+            # No synthetic keys at all for RDP (they leaked into Hyprland binds:
+            # ctrl+v chord -> bare "v", wtype remap -> CTRL+Escape = htop).
+            # The text is already on the clipboard (RDP syncs it). Instead hand
+            # it to the AutoHotkey DictWatch on the Windows side (autohotkey.ahk),
+            # which waits for the clipboard to match and pastes locally.
+            # Written to a temp name then renamed so AHK never reads half a file.
+            if ! printf '%s' "$text" | timeout 10 ssh -o BatchMode=yes -o ConnectTimeout=5 wsl \
+                'cat > /mnt/c/Users/danielk/dictate-paste.tmp && mv -f /mnt/c/Users/danielk/dictate-paste.tmp /mnt/c/Users/danielk/dictate-paste.trg'; then
+                notify-send -u critical -r 9172 -a Dictate "Dictate" "Could not reach the Windows host; text is on the clipboard, paste manually"
+            fi
             ;;
         *)
             hyprctl eval "hl.dispatch(hl.dsp.send_shortcut({ mods = \"$mods\", key = \"$key\" }))" >/dev/null
