@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "New tab next to current",
+  "version": "1.1",
+  "description": "Ctrl+T opens the new tab right after the current one. No permissions, no network, no page access.",
+  "background": { "service_worker": "bg.js" }
+}
