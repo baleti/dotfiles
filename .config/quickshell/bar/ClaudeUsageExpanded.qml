@@ -426,7 +426,7 @@ Rectangle {
     // Columns the table can show, in layout order; every one but `uuid` is shown by default. /ft /at /rt change
     // the shown set (query-dsl.md "/filter-type"): `uuid` (the session id) appears only through /at.
     readonly property var columnTypes: ["account", "host", "status", "title", "msgs", "tokens", "age",
-        "tmux-session", "tmux-window", "tmux-pane", "hypr-workspace", "pid", "path", "tags", "uuid"]
+        "tmux-session", "tmux-window", "tmux-pane", "hypr-workspace", "pid", "tags", "path", "uuid"]
     function shownTypesFor(cols) {
         let c = root.columnTypes.filter(t => t !== "uuid");
         for (const o of (cols || [])) {
@@ -1548,7 +1548,7 @@ Rectangle {
     // specific column into it.
     property real colTitleW: root.titleFitW   // not via colDefaults: that would loop (titleFitW <- fixedOtherW <- colDefaults)
     property real colPidW: colDefaults.pid
-    property real colTagsW: 220   // user tags, comma separated (a default column)
+    property real colTagsW: root.tagsNaturalW   // user tags, comma separated (a default column), as wide as its widest value
     property real colUuidW: 290   // session id, 36 chars; shown only via /at uuid
     property real colTokensW: colDefaults.tokens
     // "last" itself is short, but values like "2mo 1w" aren't.
@@ -1621,6 +1621,7 @@ Rectangle {
         root.colHyprWorkspaceW = root.colDefaults.hyprWorkspace;
         root.colPidW = root.colDefaults.pid;
         root.colPathW = Qt.binding(() => root.pathNaturalW);
+        root.colTagsW = Qt.binding(() => root.tagsNaturalW);
     }
 
     // ---- dynamic panel width: shrink-to-fit between a min and a max ----
@@ -1725,6 +1726,11 @@ Rectangle {
     }
     // +6: a little breathing room past the exact glyph width, same margin
     // pathNaturalW's own "+ 6" above uses.
+    // Content-only (like the tmux columns), capped so one huge tag list cannot take the panel: the header word is the floor.
+    readonly property real tagsNaturalW: Math.min(360, Math.max(
+        pathFontMetrics.advanceWidth(qsTr("tags")),
+        root._maxTextWidth(pathFontMetrics, root.allProcs.map(r => root.tagsOf(r)))
+    ) + 6)
     readonly property real statusNaturalW: Math.max(
         pathFontMetrics.advanceWidth(qsTr("status") + " ▲"),
         root._maxTextWidth(valueFontMetrics, root.allProcs.map(r => root.rowStatusLabel(r)))
@@ -2823,9 +2829,9 @@ Rectangle {
                 Item { visible: (!root.archiveMode) && root.colOn("hypr-workspace"); Layout.preferredWidth: root.handleW }
                 Item { visible: (!root.archiveMode) && root.colOn("pid"); Layout.preferredWidth: root.colPidW }
                 Item { visible: (!root.archiveMode) && root.colOn("pid"); Layout.preferredWidth: root.handleW }
-                Item { visible: root.colOn("path"); Layout.preferredWidth: root.colPathW }
-                Item { visible: root.colOn("tags"); Layout.preferredWidth: root.handleW }
                 Item { visible: root.colOn("tags"); Layout.preferredWidth: root.colTagsW }
+                Item { visible: root.colOn("tags"); Layout.preferredWidth: root.handleW }
+                Item { visible: root.colOn("path"); Layout.preferredWidth: root.colPathW }
                 Item { visible: root.colOn("uuid"); Layout.preferredWidth: root.handleW }
                 Item { visible: root.colOn("uuid"); Layout.preferredWidth: root.colUuidW }
                 Item { Layout.fillWidth: true }
@@ -3122,6 +3128,15 @@ Rectangle {
                     onWidthChangeRequested: w => root.colPidW = w
                 }
                 Text {
+                    text: qsTr("tags")
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize - 3
+                    Layout.preferredWidth: root.colTagsW
+                    visible: root.colOn("tags")
+                }
+                Item { visible: root.colOn("tags"); Layout.preferredWidth: root.handleW }
+                Text {
                     text: qsTr("path") + root.sortArrow("path")
                     color: root.sortColor("path")
                     font.family: Theme.fontFamily
@@ -3134,15 +3149,6 @@ Rectangle {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: root.toggleSort("path")
                     }
-                }
-                Item { visible: root.colOn("tags"); Layout.preferredWidth: root.handleW }
-                Text {
-                    text: qsTr("tags")
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize - 3
-                    Layout.preferredWidth: root.colTagsW
-                    visible: root.colOn("tags")
                 }
                 Item { visible: root.colOn("uuid"); Layout.preferredWidth: root.handleW }
                 Text {
@@ -3468,16 +3474,6 @@ Rectangle {
                         }
                         Item { visible: (!root.archiveMode) && root.colOn("pid"); Layout.preferredWidth: root.handleW }
                         Text {
-                            text: root.shortCwd(modelData.cwd)
-                            color: Theme.muted
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.fontSize - 3
-                            elide: Text.ElideRight
-                            Layout.preferredWidth: root.colPathW
-                            visible: root.colOn("path")
-                        }
-                        Item { visible: root.colOn("tags"); Layout.preferredWidth: root.handleW }
-                        Text {
                             text: root.tagsOf(modelData)
                             color: Theme.muted
                             font.family: Theme.fontFamily
@@ -3485,6 +3481,16 @@ Rectangle {
                             elide: Text.ElideRight
                             Layout.preferredWidth: root.colTagsW
                             visible: root.colOn("tags")
+                        }
+                        Item { visible: root.colOn("tags"); Layout.preferredWidth: root.handleW }
+                        Text {
+                            text: root.shortCwd(modelData.cwd)
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSize - 3
+                            elide: Text.ElideRight
+                            Layout.preferredWidth: root.colPathW
+                            visible: root.colOn("path")
                         }
                         Item { visible: root.colOn("uuid"); Layout.preferredWidth: root.handleW }
                         Text {
