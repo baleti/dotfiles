@@ -108,7 +108,19 @@ if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
         [Ee]macs*) mods="SHIFT" key=Insert ;;   # C-v scrolls in Emacs
         *) mods="CTRL" key=V ;;
     esac
-    hyprctl eval "hl.dispatch(hl.dsp.send_shortcut({ mods = \"$mods\", key = \"$key\" }))" >/dev/null
+    case "$class" in
+        com.freerdp.*|xfreerdp|*[Ff]reerdp*|*[Rr]emmina*)
+            # RDP clients read modifier state from real key events and the remote
+            # clipboard needs a moment to learn the new local clipboard. A
+            # back-to-back ctrl+v chord arrived as a bare "v" (ctrl dropped), so:
+            # let the clipboard format list sync, then hold ctrl with real delays.
+            sleep 0.6
+            wtype -s 150 -M ctrl -s 150 -k v -s 150 -m ctrl
+            ;;
+        *)
+            hyprctl eval "hl.dispatch(hl.dsp.send_shortcut({ mods = \"$mods\", key = \"$key\" }))" >/dev/null
+            ;;
+    esac
 
     body=$(printf '%s' "$text" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
     notify-send -t 6000 -r 9171 -a Dictate "Dictate - inserted" "$body"
