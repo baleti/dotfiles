@@ -428,14 +428,14 @@ Rectangle {
     readonly property var columnTypes: ["account", "host", "status", "title", "msgs", "tokens", "age",
         "tmux-session", "tmux-window", "tmux-pane", "hypr-workspace", "pid", "path", "tags", "uuid"]
     function shownTypesFor(cols) {
-        let c = root.columnTypes.filter(t => t !== "uuid" && t !== "tags");
+        let c = root.columnTypes.filter(t => t !== "uuid");
         for (const o of (cols || [])) {
             const f = QueryDsl.resolvePath(o.path, root.columnTypes);
             if (o.op === "filter") { if (f.length > 0) c = c.filter(t => f.indexOf(t) >= 0); }
             else if (o.op === "add") { for (const t of f) if (c.indexOf(t) < 0) c.push(t); }
             else c = c.filter(t => f.indexOf(t) < 0);
         }
-        return c.length > 0 ? c : root.columnTypes.filter(t => t !== "uuid" && t !== "tags");
+        return c.length > 0 ? c : root.columnTypes.filter(t => t !== "uuid");
     }
     readonly property var shownTypes: root.shownTypesFor(root.searchParsed.cols)
     function colOn(t) { return root.shownTypes.indexOf(t) >= 0; }
@@ -1011,7 +1011,7 @@ Rectangle {
         "hypr-monitor": "hyprland monitor",
         "hypr-window": "hyprland window address",
         "uuid": "session id (a column only via /at uuid)",
-        "tags": "your tags for the conversation, comma separated (a column only via /at tags); //tags word",
+        "tags": "your tags for the conversation, comma separated (a default column); //tags word",
         "fts": "full text of the Claude conversation (periodically indexed); /fts term",
     })
     readonly property var _acVerbs: ["/fv", "/s"]
@@ -1548,7 +1548,7 @@ Rectangle {
     // specific column into it.
     property real colTitleW: root.titleFitW   // not via colDefaults: that would loop (titleFitW <- fixedOtherW <- colDefaults)
     property real colPidW: colDefaults.pid
-    property real colTagsW: 220   // user tags, comma separated; shown only via /at tags
+    property real colTagsW: 220   // user tags, comma separated (a default column)
     property real colUuidW: 290   // session id, 36 chars; shown only via /at uuid
     property real colTokensW: colDefaults.tokens
     // "last" itself is short, but values like "2mo 1w" aren't.
