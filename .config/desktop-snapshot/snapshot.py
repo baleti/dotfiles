@@ -29,6 +29,7 @@ live tmux/Hyprland state (no new windows, no kills, no relaunches) -- exactly
 the same safe path continuum exercised every 10 minutes.
 """
 import argparse
+import hashlib
 import json
 import os
 import signal
@@ -300,10 +301,16 @@ def get_tmux_state(children, pid_info):
                 "active": wactive == "1",
                 "panes": panes,
             })
+        all_panes = [p for w in windows for p in w["panes"]]
         sessions.append({
             "name": name,
             "window_count": nwin,
             "attached": attached != "0",
+            # True when every pane is just a claude conversation: the
+            # transcript (session_id + account + cwd recorded per pane here)
+            # is the whole restorable state, so tmux-resurrect has nothing
+            # to add for this session.
+            "container_only": bool(all_panes) and all("claude" in p for p in all_panes),
             "windows": windows,
         })
 
@@ -484,6 +491,11 @@ def save_tmux_resurrect():
         return False
     if not tmux_running():
         return False
+    # Layout only, no per-pane scrollback: claude panes are restored from
+    # their transcripts, and the few remaining shells don't need history.
+    # capture-pane across ~150 panes was the expensive part of every save.
+    prev = run(["tmux", "show-option", "-gqv", "@resurrect-capture-pane-contents"]).strip() or "on"
+    run(["tmux", "set-option", "-g", "@resurrect-capture-pane-contents", "off"])
     try:
         r = subprocess.run(
             ["bash", str(RESURRECT_SAVE_SCRIPT), "quiet"],
@@ -495,16 +507,56 @@ def save_tmux_resurrect():
     except Exception as e:
         print(f"resurrect save: {e}", file=sys.stderr)
         return False
+    finally:
+        run(["tmux", "set-option", "-g", "@resurrect-capture-pane-contents", prev])
     if r.returncode != 0:
         print(f"resurrect save: exit {r.returncode} {r.stderr.strip()[:200]}", file=sys.stderr)
         return False
     return True
 
 
+_VOLATILE_KEYS = {"timestamp", "title", "initialTitle", "active_window", "active", "tty", "tty_short"}
+
+
+def _fingerprint(data):
+    """Stable digest of everything worth restoring, ignoring fields that
+    change constantly without mattering (timestamps, window titles with
+    spinner glyphs, which pane/window is focused)."""
+    def strip(x):
+        if isinstance(x, dict):
+            return {k: strip(v) for k, v in x.items() if k not in _VOLATILE_KEYS}
+        if isinstance(x, list):
+            return [strip(v) for v in x]
+        return x
+    return hashlib.sha1(json.dumps(strip(data), sort_keys=True).encode()).hexdigest()
+
+
+def _needs_resurrect(data):
+    """Only tmux sessions holding something other than claude conversations
+    (ssh shells, htop, plain CLI) need tmux-resurrect's layout save."""
+    return any(not s.get("container_only") for s in data["tmux"]["sessions"])
+
+
+_last_fp = None
+
+
 def do_capture(resurrect=False):
-    path = write_snapshot(capture())
+    """Skips everything when nothing restorable changed since the previous
+    capture (just touches latest.json so staleness checks can tell the daemon
+    is alive)."""
+    global _last_fp
+    data = capture()
+    fp = _fingerprint(data)
+    if fp == _last_fp:
+        try:
+            os.utime(LATEST)
+        except OSError:
+            pass
+        return None
+    _last_fp = fp
+    path = write_snapshot(data)
     rotate()
-    if resurrect:
+    if resurrect and _needs_resurrect(data):
         save_tmux_resurrect()
     return path
 

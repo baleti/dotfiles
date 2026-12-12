@@ -1,0 +1,9 @@
+[Unit]
+Description=Rate-limited memory/swap/thrash warnings
+[Service]
+ExecStart=/usr/bin/python3 %h/.config/memwatch/memwatch.py
+Restart=always
+RestartSec=10
+Nice=10
+[Install]
+WantedBy=default.target

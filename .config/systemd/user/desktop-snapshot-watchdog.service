@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart desktop-snapshot if it was stopped or went stale
+[Service]
+Type=oneshot
+ExecStart=%h/.config/desktop-snapshot/watchdog.sh
+Nice=15
