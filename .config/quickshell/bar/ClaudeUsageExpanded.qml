@@ -421,21 +421,21 @@ Rectangle {
     readonly property var searchTypeNames: [
         "title", "pid", "status", "tokens", "msgs", "age", "path", "account", "host",
         "tmux-session", "tmux-window", "tmux-pane",
-        "hypr-workspace", "hypr-monitor", "hypr-window", "uuid",
+        "hypr-workspace", "hypr-monitor", "hypr-window", "uuid", "tags",
     ]
     // Columns the table can show, in layout order; every one but `uuid` is shown by default. /ft /at /rt change
     // the shown set (query-dsl.md "/filter-type"): `uuid` (the session id) appears only through /at.
     readonly property var columnTypes: ["account", "host", "status", "title", "msgs", "tokens", "age",
-        "tmux-session", "tmux-window", "tmux-pane", "hypr-workspace", "pid", "path", "uuid"]
+        "tmux-session", "tmux-window", "tmux-pane", "hypr-workspace", "pid", "path", "tags", "uuid"]
     function shownTypesFor(cols) {
-        let c = root.columnTypes.filter(t => t !== "uuid");
+        let c = root.columnTypes.filter(t => t !== "uuid" && t !== "tags");
         for (const o of (cols || [])) {
             const f = QueryDsl.resolvePath(o.path, root.columnTypes);
             if (o.op === "filter") { if (f.length > 0) c = c.filter(t => f.indexOf(t) >= 0); }
             else if (o.op === "add") { for (const t of f) if (c.indexOf(t) < 0) c.push(t); }
             else c = c.filter(t => f.indexOf(t) < 0);
         }
-        return c.length > 0 ? c : root.columnTypes.filter(t => t !== "uuid");
+        return c.length > 0 ? c : root.columnTypes.filter(t => t !== "uuid" && t !== "tags");
     }
     readonly property var shownTypes: root.shownTypesFor(root.searchParsed.cols)
     function colOn(t) { return root.shownTypes.indexOf(t) >= 0; }
@@ -500,6 +500,19 @@ Rectangle {
         });
     }
     property var archiveRows: []
+    // sid -> tag text ("a, b\nc"), written by the claude-agents daemon (web / Android clients) to tags.json
+    property var tagsMap: ({})
+    FileView {
+        path: Quickshell.env("HOME") + "/.config/claude-agents/tags.json"
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: { try { root.tagsMap = JSON.parse(text()); } catch (e) {} }
+    }
+    function tagsOf(row) {
+        const v = root.tagsMap[row.session_id || ""];
+        if (!v) return "";
+        return (Array.isArray(v) ? v.join(", ") : String(v).split(/[,\n]/).map(t => t.trim()).filter(t => t).join(", "));
+    }
     // sid -> { title, cwd, msgs, tokens, mtime }, kept by claude-fts-index (what supplies the msgs column of live rows)
     property var convMeta: ({})
     FileView {
@@ -679,6 +692,7 @@ Rectangle {
         case "hypr-monitor": return [row.hypr_monitor || ""];
         case "hypr-window": return [row.hypr_address || ""];
         case "uuid": return [row.session_id || ""];
+        case "tags": return [root.tagsOf(row)];
         }
         return [];
     }
@@ -997,6 +1011,7 @@ Rectangle {
         "hypr-monitor": "hyprland monitor",
         "hypr-window": "hyprland window address",
         "uuid": "session id (a column only via /at uuid)",
+        "tags": "your tags for the conversation, comma separated (a column only via /at tags); //tags word",
         "fts": "full text of the Claude conversation (periodically indexed); /fts term",
     })
     readonly property var _acVerbs: ["/fv", "/s"]
@@ -1533,6 +1548,7 @@ Rectangle {
     // specific column into it.
     property real colTitleW: root.titleFitW   // not via colDefaults: that would loop (titleFitW <- fixedOtherW <- colDefaults)
     property real colPidW: colDefaults.pid
+    property real colTagsW: 220   // user tags, comma separated; shown only via /at tags
     property real colUuidW: 290   // session id, 36 chars; shown only via /at uuid
     property real colTokensW: colDefaults.tokens
     // "last" itself is short, but values like "2mo 1w" aren't.
@@ -1637,7 +1653,7 @@ Rectangle {
         + root._cw("age", root.colLastW)
         + (root.tmuxAnyOn ? root._cw("tmux-session", root.colTmuxSessionW) + root._cw("tmux-window", root.colTmuxWindowW) + root._cw("tmux-pane", root.colTmuxPaneW) : 0)
         + root._cw("hypr-workspace", root.colHyprWorkspaceW) + root._cw("pid", root.colPidW)
-        + root._cw("uuid", root.colUuidW)
+        + root._cw("tags", root.colTagsW) + root._cw("uuid", root.colUuidW)
         + root.scrollbarGap + root.scrollbarW
     readonly property real tableNaturalWidth: root.fixedOtherW + (root.colOn("title") ? root.colTitleW + root.handleW : 0) + (root.colOn("path") ? root.colPathW : 0)
     // Same fallback width the standalone-preview default (panelWidth: 320
@@ -2808,6 +2824,8 @@ Rectangle {
                 Item { visible: (!root.archiveMode) && root.colOn("pid"); Layout.preferredWidth: root.colPidW }
                 Item { visible: (!root.archiveMode) && root.colOn("pid"); Layout.preferredWidth: root.handleW }
                 Item { visible: root.colOn("path"); Layout.preferredWidth: root.colPathW }
+                Item { visible: root.colOn("tags"); Layout.preferredWidth: root.handleW }
+                Item { visible: root.colOn("tags"); Layout.preferredWidth: root.colTagsW }
                 Item { visible: root.colOn("uuid"); Layout.preferredWidth: root.handleW }
                 Item { visible: root.colOn("uuid"); Layout.preferredWidth: root.colUuidW }
                 Item { Layout.fillWidth: true }
@@ -3116,6 +3134,15 @@ Rectangle {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: root.toggleSort("path")
                     }
+                }
+                Item { visible: root.colOn("tags"); Layout.preferredWidth: root.handleW }
+                Text {
+                    text: qsTr("tags")
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize - 3
+                    Layout.preferredWidth: root.colTagsW
+                    visible: root.colOn("tags")
                 }
                 Item { visible: root.colOn("uuid"); Layout.preferredWidth: root.handleW }
                 Text {
@@ -3448,6 +3475,16 @@ Rectangle {
                             elide: Text.ElideRight
                             Layout.preferredWidth: root.colPathW
                             visible: root.colOn("path")
+                        }
+                        Item { visible: root.colOn("tags"); Layout.preferredWidth: root.handleW }
+                        Text {
+                            text: root.tagsOf(modelData)
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSize - 3
+                            elide: Text.ElideRight
+                            Layout.preferredWidth: root.colTagsW
+                            visible: root.colOn("tags")
                         }
                         Item { visible: root.colOn("uuid"); Layout.preferredWidth: root.handleW }
                         Text {
