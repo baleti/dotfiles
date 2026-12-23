@@ -1,5 +1,5 @@
 [Unit]
-Description=Run News Digest activity collectors (machine, github, reddit)
+Description=Run News Digest activity collectors (machine, github)
 
 [Service]
 Type=oneshot
@@ -8,4 +8,3 @@ WorkingDirectory=%h/src/newsdigest-android/server/collectors
 # need for the server's own venv here, just a plain interpreter.
 ExecStart=/usr/bin/python3 machine_activity.py
 ExecStart=/usr/bin/python3 github_activity.py
-ExecStart=/usr/bin/python3 reddit_activity.py
