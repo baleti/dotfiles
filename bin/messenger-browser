@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Dedicated Chromium profile for Facebook Messenger, driven by agents over
+# loopback CDP. Opens silently on the lowest empty Hyprland workspace 800-899.
+# Drive with: CDP_PORT=9342 ~/.local/share/chromium-cdp-driver/cdp.py
+set -eu
+port=9342
+profile="$HOME/.local/share/chromium-messenger-profile"
+url=https://www.facebook.com/messages/
+
+if curl -sf -m 2 "http://127.0.0.1:$port/json/version" >/dev/null; then
+    echo "already running on 127.0.0.1:$port"; exit 0
+fi
+if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    HYPRLAND_INSTANCE_SIGNATURE=$(hyprctl instances -j | jq -r '.[0].instance')
+    export HYPRLAND_INSTANCE_SIGNATURE
+fi
+mkdir -p "$profile"; chmod 700 "$profile"
+used=$(hyprctl workspaces -j | jq -r '.[].id')
+for ws in $(seq 800 899); do grep -qx "$ws" <<<"$used" || break; done
+hyprctl eval "hl.dispatch(hl.dsp.exec_cmd(\"[workspace $ws silent] env UBUNTU_MENUPROXY=0 chromium --user-data-dir=$profile --class=MessengerAgent --remote-debugging-port=$port --remote-allow-origins=http://127.0.0.1:$port --no-first-run --no-default-browser-check $url\"))" >/dev/null
+for _ in $(seq 40); do
+    curl -sf -m 1 "http://127.0.0.1:$port/json/version" >/dev/null && { echo "started on 127.0.0.1:$port, workspace $ws"; exit 0; }
+    sleep 0.5
+done
+echo "chromium did not open port $port" >&2; exit 1
