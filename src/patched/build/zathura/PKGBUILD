@@ -2,7 +2,7 @@
 # Generated/maintained by ~/src/patched/bin/patched-sync; do not publish.
 pkgname=zathura-local
 _upstream=zathura
-pkgver=2026.10.4.r2.gaa6a2054
+pkgver=2026.12.22.r2.g63cc4e37
 pkgrel=1
 pkgdesc="Minimalistic document viewer (locally patched build)"
 url="https://pwmt.org/projects/zathura/"

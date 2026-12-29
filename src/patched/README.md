@@ -7,6 +7,8 @@ Programs we patch live here as git checkouts, built into pacman packages (`<name
 - Weekly, after paru (needs the sudo lease):
   `paru; ~/src/patched/bin/patched-update; pipx upgrade-all; flatpak update --noninteractive; doom sync -u; doom upgrade --force`
 - `bin/patched-update` installs builds staged by the monthly sync, and rebuilds when a `DEPS` package changed version.
+  It also rebases straight away (runs `patched-sync <name>`) when the distro's version is newer than our base, and never
+  installs a staged build made against older `DEPS`.
 - `bin/patched-sync` runs monthly from `systemd --user` (`patched-sync.timer`): fetch upstream, rebase our patches
   onto the newest release tag, let `claude -p` resolve conflicts, build into `staging/`. It never installs.
 - Status/logs: `~/.local/state/patched/<name>.{status,build.log,agent.log}`.

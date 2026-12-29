@@ -2,13 +2,13 @@
 # Generated/maintained by ~/src/patched/bin/patched-sync; do not publish.
 pkgname=hyprlock-local
 _upstream=hyprlock
-pkgver=0.9.7.r1.gc8892e0
+pkgver=0.9.8.r0.g67fcb79
 pkgrel=1
 pkgdesc="Hyprland's GPU-accelerated screen locking utility (locally patched build)"
 url="https://github.com/hyprwm/hyprlock"
 arch=('x86_64')
 license=('BSD-3-Clause')
-depends=('cairo' 'gcc-libs' 'glibc' 'hyprgraphics' 'hyprlang' 'hyprutils' 'libdrm' 'libglvnd'
+depends=('cairo' 'libgcc' 'libstdc++' 'glibc' 'hyprgraphics' 'hyprlang' 'hyprutils' 'libdrm' 'libglvnd'
          'libxkbcommon' 'mesa' 'pam' 'pango' 'sdbus-cpp' 'wayland')
 makedepends=('git' 'cmake' 'hyprwayland-scanner' 'wayland-protocols')
 backup=('etc/pam.d/hyprlock')

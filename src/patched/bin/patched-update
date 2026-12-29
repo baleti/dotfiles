@@ -6,6 +6,13 @@ set -uo pipefail
 
 for f in $(registry_files); do
   load_entry "$f"
+  # The distro moved past our base (its plugins/libraries expect the new version): rebase now, not next month.
+  repo=$(pacman -Si "$NAME" 2>/dev/null | awk '/^Version/{print $3; exit}'); repo=${repo#*:}; repo=${repo%-*}
+  base=$(base_tag); base=${base#v}
+  if [ -n "$repo" ] && [ -n "$base" ] && [ "$(vercmp "$repo" "$base")" -gt 0 ]; then
+    echo "$NAME: repo has $repo, ours is based on $base, syncing"
+    "$(dirname "$(readlink -f "$0")")/patched-sync" "$NAME"
+  fi
   st=$(cat "$STATE/$NAME.status" 2>/dev/null || echo none)
   fp=$(deps_fingerprint)
   last=$(cat "$STATE/$NAME.deps" 2>/dev/null || true)
@@ -13,7 +20,11 @@ for f in $(registry_files); do
 
   case $st in
     ready:*) pkgfile=${st#ready:}
-             [ -f "$pkgfile" ] || { echo "$NAME: staged package vanished, rebuilding"; pkgfile=""; } ;;
+             [ -f "$pkgfile" ] || { echo "$NAME: staged package vanished, rebuilding"; pkgfile=""; last=""; }
+             # a staged build can be weeks old: never install one linked against older libraries
+             if [ -n "$pkgfile" ] && [ "$fp" != "$(cat "$STATE/$NAME.built" 2>/dev/null)" ]; then
+               echo "$NAME: dependencies changed since the staged build, rebuilding"; pkgfile=""; last=""
+             fi ;;
     conflict|build-failed|dirty-checkout)
              echo "$NAME: last monthly sync said '$st' - still on the installed version (see $STATE/$NAME.*.log)" ;;
   esac
@@ -25,7 +36,8 @@ for f in $(registry_files); do
   [ -z "$pkgfile" ] && { echo "$NAME: nothing to do"; continue; }
 
   echo "$NAME: installing $(basename "$pkgfile")"
-  if sudo pacman -U --noconfirm "$pkgfile"; then
+  # --ask 4: answer yes to "X-local and X are in conflict. Remove X?" (--noconfirm alone answers no)
+  if sudo pacman -U --noconfirm --ask 4 "$pkgfile"; then
     printf '%s\n' "$fp" >"$STATE/$NAME.deps"
     status_set "$NAME" installed
   else

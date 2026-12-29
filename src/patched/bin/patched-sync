@@ -9,6 +9,8 @@ notify() { notify-send -a patched "$1" "$2" 2>/dev/null || true; }
 
 for f in $(registry_files); do
   load_entry "$f"
+  # optional arguments: only sync these programs
+  if [ $# -gt 0 ] && [[ " $* " != *" $NAME "* ]]; then continue; fi
   echo "== $NAME"
   git -C "$CHECKOUT" fetch --tags --quiet origin || { status_set "$NAME" fetch-failed; continue; }
   tag=$(latest_tag); base=$(base_tag)

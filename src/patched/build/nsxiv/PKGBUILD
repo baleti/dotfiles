@@ -1,0 +1,30 @@
+# Local build of nsxiv from ~/src/patched/nsxiv (branch `local` = upstream tag + our patches).
+pkgname=nsxiv-local
+_upstream=nsxiv
+pkgver=34.r1.g2c6a508
+pkgrel=1
+pkgdesc="Neo Simple X Image Viewer (locally patched build)"
+url="https://nsxiv.codeberg.page/"
+arch=('x86_64')
+license=('GPL-2.0-or-later')
+depends=('imlib2' 'libexif' 'libx11' 'libxft' 'fontconfig' 'giflib')
+makedepends=('git')
+provides=("nsxiv=${pkgver}")
+conflicts=('nsxiv')
+source=("${_upstream}::git+file://${HOME}/src/patched/nsxiv#branch=local")
+sha512sums=('SKIP')
+
+pkgver() {
+	cd "${_upstream}"
+	git describe --long --tags | sed 's/^v//; s/^\([^-]*\)-\([0-9]*\)-g\(.*\)/\1.r\2.g\3/'
+}
+
+build() {
+	cd "${_upstream}"
+	make
+}
+
+package() {
+	cd "${_upstream}"
+	make PREFIX=/usr DESTDIR="${pkgdir}" install
+}

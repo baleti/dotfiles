@@ -5,4 +5,4 @@ UPSTREAM_URL=https://github.com/hyprwm/hyprlock.git
 TAG_GLOB='v*'                  # release tags to follow
 BRANCH=local
 DEPS="hyprgraphics hyprlang hyprutils sdbus-cpp mesa pango cairo libxkbcommon wayland"
-PATCH_NOTES="(1) Cherry-pick of upstream c19f5bb (#1105, fixes #1104): CAsyncResourceManager::unload() ignores a null texture, and CLabel/CImage release their previous asset with unloadById(resourceID). Without it a label's update can erase another output's in-flight text resource, so on multi-monitor locks the \$TIME clock freezes on some screens. Drop this commit once the release tag already contains it (an empty rebase result is expected then)."
+PATCH_NOTES="No code patches at present: our cherry-pick of upstream c19f5bb (#1105, frozen clock on multi-monitor locks) is in the 0.9.8 release, so branch local = the release tag. The package still ships our /etc/pam.d/hyprlock (Nitrokey first) from build/hyprlock/hyprlock.pam."

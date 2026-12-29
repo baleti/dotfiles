@@ -1,4 +1,4 @@
-From aa6a2054961c0255f3b4154f62e00070ee1d9653 Mon Sep 17 00:00:00 2001
+From 63cc4e37bdcb0993f80e1ee6f4849a6995db3494 Mon Sep 17 00:00:00 2001
 From: baleti <baleti3266@gmail.com>
 Date: Sun, 11 Oct 2026 18:03:54 +0100
 Subject: [PATCH 2/2] adjust_window best-fit: realign the current page to the
@@ -15,10 +15,10 @@ Claude-Session: https://claude.ai/code/session_01E6J7Dgms4BH4yWufmn43ac
  1 file changed, 13 insertions(+)
 
 diff --git a/zathura/shortcuts.c b/zathura/shortcuts.c
-index 38397aee..b0a78138 100644
+index cf89b7f4..3b24e22c 100644
 --- a/zathura/shortcuts.c
 +++ b/zathura/shortcuts.c
-@@ -164,6 +164,13 @@ bool sc_abort(girara_session_t* session, girara_argument_t* UNUSED(argument), gi
+@@ -102,6 +102,13 @@ bool sc_abort(girara_session_t* session, girara_argument_t* UNUSED(argument), gi
    return false;
  }
  
@@ -32,10 +32,10 @@ index 38397aee..b0a78138 100644
  bool sc_adjust_window(girara_session_t* session, girara_argument_t* argument, girara_event_t* UNUSED(event),
                        unsigned int UNUSED(t)) {
    g_return_val_if_fail(session != NULL, false);
-@@ -179,6 +186,12 @@ bool sc_adjust_window(girara_session_t* session, girara_argument_t* argument, gi
+@@ -117,6 +124,12 @@ bool sc_adjust_window(girara_session_t* session, girara_argument_t* argument, gi
  
-     zathura_document_set_adjust_mode(zathura_get_document(zathura), argument->n);
-     adjust_view(zathura);
+     zathura_document_widget_set_adjust_mode(zathura->ui.document_widget, argument->n);
+     zathura_document_widget_adjust_view(zathura->ui.document_widget);
 +
 +    /* adjust_view only rescales; the scroll offset still belongs to the old zoom, which leaves a page break
 +     * in the middle of the window. Once the new layout is allocated, align the current page to the viewport. */

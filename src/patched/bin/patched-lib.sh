@@ -28,6 +28,7 @@ build_pkg() {   # builds the current $BRANCH into $STAGING; prints the package p
     rm -rf src pkg
     PKGDEST=$STAGING makepkg -f --noconfirm --nocheck >"$STATE/$NAME.build.log" 2>&1
   ) || return 1
+  deps_fingerprint >"$STATE/$NAME.built"   # what this build was linked against; checked by patched-update
   ls -t "$STAGING/$PKG"-*.pkg.tar.zst 2>/dev/null | head -1
 }
 
