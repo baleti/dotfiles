@@ -1,21 +1,24 @@
-# Bluetooth headphones handover (host3 <-> phone)
+# Bluetooth headphones (host3 + phone)
 
-`mod+b` / `mod+ctrl+b` move one pair of Bluetooth headphones between this
-machine (host3, BlueZ) and the Android phone, which both have them paired.
-A headset held by one refuses the other, so each key first makes the current
-holder let go.
+`mod+b` / `mod+ctrl+b` connect one pair of Bluetooth headphones to this
+machine (host3, BlueZ) or to the Android phone. Neither key disconnects the
+other device: the headphones hold both connections at once (multipoint,
+"Dual Connections" in the Soundcore app, which must be on). Until 2026-12-30
+the keys were a handover that made the other device let go first.
 
 | Key | Does |
 |---|---|
-| `mod+b` | phone releases the headphones, then host3 connects them |
-| `mod+ctrl+b` | host3 disconnects them, then the phone connects them |
+| `mod+b` | host3 connects the headphones |
+| `mod+ctrl+b` | the phone connects the headphones |
+
+Only one device is normally heard at a time; pause the other one to switch.
 
 ## Files
 
 | Path | Role |
 |---|---|
-| `~/.config/hypr/bluetooth-headphones.conf` | `HEADPHONES_ID=<MAC>` (the `bluetoothctl` address) and `PHONE_HOST=<ip>` (empty = skip the phone step) |
-| `~/.config/hypr/scripts/headphones.sh` | `connect` / `disconnect`; the whole handover, driven from host3 |
+| `~/.config/hypr/bluetooth-headphones.conf` | `HEADPHONES_ID=<MAC>` (the `bluetoothctl` address) and `PHONE_HOST=<ip>` (empty = no phone) |
+| `~/.config/hypr/scripts/headphones.sh` | `connect` / `connect-phone`, both driven from host3 |
 | `~/.config/hypr/scripts/phone-bt/BtDisconnect.java`, `btdisc.dex` | tiny helper run **on the phone** as adb's `shell` user; `README.md` there has the rebuild recipe |
 | `~/.config/hypr/keybinds.lua` | the two binds (they appear in the `mod+?` cheat-sheet) |
 | PeerAgent Companion app (`github.com/baleti/peeragent-android`) | lends out Wireless debugging: `GET /adb-port`, `POST /adb/enable`, `POST /adb/release` on `:8788` |
@@ -32,16 +35,15 @@ hidden `BluetoothDevice.connect()` / `disconnect()` by reflection. Shizuku was
 considered and is not needed: it is just a longer-lived bridge to the same
 adb shell.
 
-## The handover ("dance")
+## How `mod+ctrl+b` reaches the phone ("dance")
 
 ```
 host3                                          phone (Companion app)
   |-- POST /adb/enable ----------------------->  Wireless debugging on if it was off
   |<-------------------------- port ----------   (port learned from adbd's mDNS advert)
   |-- adb connect <ip>:<port>
-  |-- adb push btdisc.dex ; adb shell app_process ... BtDisconnect <MAC> disconnect|connect
+  |-- adb push btdisc.dex ; adb shell app_process ... BtDisconnect <MAC> connect
   |-- POST /adb/release -------------------->   off again, only if /adb/enable turned it on
-  |-- bluetoothctl connect|disconnect <MAC>
 ```
 
 The Wireless debugging port changes on every toggle and reboot, which is why
@@ -60,9 +62,9 @@ switches it off itself after 90 s.
 
 ## Failure behaviour
 
-The phone step is best-effort: if the phone is unreachable or Wireless
-debugging cannot come up, it is skipped and the headphones are still
-connected/disconnected on host3. If the port is open but adb's TLS handshake
+If the phone is unreachable, Wireless debugging cannot come up, or the phone
+refuses, `mod+ctrl+b` shows a notification and leaves host3's connection alone.
+`mod+b` never involves the phone. If the port is open but adb's TLS handshake
 is rejected (`adb connect` prints `failed to connect`, not `cannot connect`)
 on all 4 attempts (it retries, re-reading the port, because a freshly toggled
 adbd also says that transiently), the phone no longer trusts host3's key and a critical notification says so,

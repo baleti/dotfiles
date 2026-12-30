@@ -399,8 +399,8 @@ end, { description = "Toggle the Revit instances status panel" })
 
 -- bluetooth
 -- Headphone address lives in ~/.config/hypr/bluetooth-headphones.conf (HEADPHONES_ID).
-hl.bind(mainMod .. " + b",          hl.dsp.exec_cmd("~/.config/hypr/scripts/headphones.sh connect"),    { description = "Bluetooth headphones: take over from phone and connect here" })
-hl.bind(mainMod .. " + CTRL + b",   hl.dsp.exec_cmd("~/.config/hypr/scripts/headphones.sh disconnect"), { description = "Bluetooth headphones: disconnect here and hand back to phone" })
+hl.bind(mainMod .. " + b",          hl.dsp.exec_cmd("~/.config/hypr/scripts/headphones.sh connect"),       { description = "Bluetooth headphones: connect here (phone stays connected)" })
+hl.bind(mainMod .. " + CTRL + b",   hl.dsp.exec_cmd("~/.config/hypr/scripts/headphones.sh connect-phone"), { description = "Bluetooth headphones: connect phone (stays connected here)" })
 
 -- music
 hl.bind("ALT + CTRL + m", hl.dsp.exec_cmd("alacritty -e ncmpcpp"), { description = "Open ncmpcpp" })
