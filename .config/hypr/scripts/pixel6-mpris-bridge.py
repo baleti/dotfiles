@@ -16,6 +16,7 @@ No new dependency: dbus-python + PyGObject/GLib are both already installed.
 """
 import json
 import os
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -26,14 +27,17 @@ import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
-BUS_NAME = "org.mpris.MediaPlayer2.pixel6"
+BUS_NAME = os.environ.get("PIXEL6_BRIDGE_BUS", "org.mpris.MediaPlayer2.pixel6")
 OBJECT_PATH = "/org/mpris/MediaPlayer2"
 ROOT_IFACE = "org.mpris.MediaPlayer2"
 PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
+BRIDGE_IFACE = "local.Pixel6Bridge"  # non-MPRIS extras, see AdjustVolume
 
-COMPANION_BASE = "http://10.10.0.5:8788"
+COMPANION_BASE = os.environ.get("PIXEL6_BRIDGE_URL", "http://10.10.0.5:8788")
 POLL_INTERVAL_S = 4
 HTTP_TIMEOUT_S = 3
+VOLUME_ATTEMPTS = 3
+VOLUME_BASE_MAX_AGE_S = 60  # oldest known level a relative step may build on
 
 # Android package -> friendly name, for the Identity property (shown by the
 # waybar widget). BridgeForegroundService.kt already reports the source
@@ -117,6 +121,19 @@ class Pixel6Player(dbus.service.Object):
         self._notified_ready = False  # False until the first fetch, so a restart doesn't notify
         self._status = None  # last-fetched status dict, or None if unreachable
         self._status_mono = None  # time.monotonic() at that fetch, for Position interpolation
+        # Bumped by every local (optimistic) change; a /status reply requested
+        # before the latest bump is stale and gets dropped.
+        self._gen = 0
+        self._polling = False
+        # Last known/requested level and when, surviving a missed poll.
+        self._volume = None
+        self._volume_mono = 0.0
+        # Newest level not yet picked up by the sender thread. Main loop writes
+        # it, the thread takes it; guarded by _volume_cond.
+        self._volume_cond = threading.Condition()
+        self._volume_target = None
+        self._volume_busy = False
+        threading.Thread(target=self._volume_worker, daemon=True).start()
 
     # ------------------------------------------------------------------
     # org.freedesktop.DBus.Properties
@@ -284,6 +301,7 @@ class Pixel6Player(dbus.service.Object):
         # rapid double-tap of play/pause (or the widget reading Position
         # right after) sees the right thing immediately, same spirit as
         # _seek_to_ms/_set_volume. poll_tick corrects it for real shortly.
+        self._gen += 1
         if self._status is not None:
             self._status = dict(self._status, state=state)
             self._status_mono = time.monotonic()
@@ -307,25 +325,71 @@ class Pixel6Player(dbus.service.Object):
         # click. Patch the cached status optimistically instead - poll_tick
         # reconciles with the real device state on the next regular poll
         # (<= POLL_INTERVAL_S later), by which point it has settled.
+        self._gen += 1
         if self._status is not None:
             self._status = dict(self._status, position=target_ms)
             self._status_mono = time.monotonic()
             self.PropertiesChanged(PLAYER_IFACE, self._player_props(), [])
 
     def _set_volume(self, target):
-        # Companion app /command/volume-set sets STREAM_MUSIC to the nearest
-        # device step of the fraction. setStreamVolume() is synchronous, so
-        # an immediate /status refetch already reports the real (rounded)
-        # level - unlike seekTo() (see _seek_to_ms).
+        # Never waits for the phone: record the level, let _volume_worker send
+        # it. While a request is in flight newer levels replace the queued one,
+        # so a burst of presses costs a couple of requests, not one each.
         target = max(0.0, min(1.0, target))
-        if command("volume-set", {"ratio": "%.4f" % target}) is None:
-            return
-        s = fetch_status()
-        level = float(s["volume"]) if s and "volume" in s else target
+        self._gen += 1
+        self._show_volume(target)
+        with self._volume_cond:
+            self._volume_target = target
+            self._volume_cond.notify()
+        return target
+
+    def _show_volume(self, level):
+        self._volume = level
+        self._volume_mono = time.monotonic()
         if self._status is not None:
+            # Only the level: "position" still belongs to _status_mono.
             self._status = dict(self._status, volume=level)
-            self._status_mono = time.monotonic()
-            self.PropertiesChanged(PLAYER_IFACE, self._player_props(), [])
+            self.PropertiesChanged(PLAYER_IFACE, {"Volume": dbus.Double(level)}, [])
+
+    @dbus.service.method(BRIDGE_IFACE, in_signature="d", out_signature="d")
+    def AdjustVolume(self, delta):
+        """Relative volume step, returns the new level (-1 if none is known).
+
+        `playerctl volume 0.05+` is a Get then a Set of an absolute level, so
+        over a slow link several presses read the same old level and collapsed
+        into one step. Here read + write happen in one call, so none are lost."""
+        if self._volume is None or (
+                self._status is None
+                and time.monotonic() - self._volume_mono > VOLUME_BASE_MAX_AGE_S):
+            self._notify_text("Pixel 6 unreachable", "volume not changed")
+            return -1.0
+        return self._set_volume(self._volume + float(delta))
+
+    def _volume_worker(self):
+        """Thread: send the newest requested level. No D-Bus or player state
+        here - results go back to the main loop through GLib.idle_add."""
+        while True:
+            with self._volume_cond:
+                while self._volume_target is None:
+                    self._volume_cond.wait()
+                target, self._volume_target = self._volume_target, None
+                self._volume_busy = True
+            # volume-set is absolute, so repeating it after a lost reply is safe.
+            ok = False
+            for _ in range(VOLUME_ATTEMPTS):
+                ok = command("volume-set", {"ratio": "%.4f" % target}) is not None
+                if ok or self._volume_target is not None:
+                    break
+            with self._volume_cond:
+                self._volume_busy = False
+                superseded = self._volume_target is not None
+            if superseded:
+                continue
+            if ok:
+                # Pick up the device's rounded step.
+                GLib.idle_add(self.poll_now)
+            else:
+                GLib.idle_add(self._notify_text, "Pixel 6 unreachable", "volume not changed")
 
     @dbus.service.method(PLAYER_IFACE, in_signature="x")
     def Seek(self, offset):
@@ -357,7 +421,7 @@ class Pixel6Player(dbus.service.Object):
             return None
         return (status.get("title") or "", status.get("artist") or "", status.get("album") or "")
 
-    def _update_art(self, status):
+    def _update_art(self, status, fetch=fetch_art):
         """Fetch + cache the cover once per track (retrying on later polls while the
         phone says it has art but we don't yet). Returns True if the cover changed."""
         key = self._track_key(status)
@@ -367,7 +431,7 @@ class Pixel6Player(dbus.service.Object):
             self._art_key, self._art_path = key, None
         if self._art_path or not status.get("art"):
             return False
-        data = fetch_art()
+        data = fetch()
         if not data:
             return False
         try:
@@ -417,25 +481,61 @@ class Pixel6Player(dbus.service.Object):
             pass
 
     def refresh(self, force=False):
-        new_status = fetch_status()
+        """Blocking fetch + apply; only for startup."""
+        return self._apply_status(fetch_status(), force=force)
+
+    def _apply_status(self, new_status, art=None, force=False):
         changed = new_status != self._status
         # Notify on a track change, like mpDris2 does for mpd. Skipped on the very
         # first fetch (bridge restart) and when the phone is unreachable/inactive.
         new_key = self._track_key(new_status)
         is_new_track = new_key and new_key != self._track_key(self._status)
-        art_changed = self._update_art(new_status)
+        art_changed = self._update_art(new_status, fetch_art if art is None else (lambda: art))
         if self._notified_ready and is_new_track:
             self._notify_track(new_status)
         changed = changed or art_changed
         self._notified_ready = True
         self._status = new_status
         self._status_mono = time.monotonic()
+        if new_status and "volume" in new_status:
+            self._volume = float(new_status["volume"])
+            self._volume_mono = self._status_mono
         if changed or force:
             self.PropertiesChanged(PLAYER_IFACE, self._player_props(), [])
         return changed
 
+    def poll_now(self):
+        """Fetch /status off the main loop, so a slow link never holds up
+        D-Bus calls (keypresses, the bar) for the length of a round trip."""
+        if not self._polling:
+            self._polling = True
+            threading.Thread(
+                target=self._poll_worker,
+                args=(self._gen, self._art_key if self._art_path else None),
+                daemon=True).start()
+        return False  # one-shot when used as an idle callback
+
+    def _poll_worker(self, gen, have_art_key):
+        status = art = None
+        try:
+            status = fetch_status()
+            key = self._track_key(status)
+            if key is not None and key != have_art_key and status.get("art"):
+                art = fetch_art()
+        finally:
+            GLib.idle_add(self._poll_done, gen, status, art)
+
+    def _poll_done(self, gen, status, art):
+        self._polling = False
+        with self._volume_cond:
+            volume_pending = self._volume_busy or self._volume_target is not None
+        # Asked before the latest keypress: would undo it. The next poll settles it.
+        if gen == self._gen and not volume_pending:
+            self._apply_status(status, art or b"")
+        return False
+
     def poll_tick(self):
-        self.refresh()
+        self.poll_now()
         return True  # keep the GLib timeout running
 
 

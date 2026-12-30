@@ -22,10 +22,12 @@ dir="${1:?usage: playerctl-volume.sh +|-}"
 muted=false
 
 if [ "$(cat "$HOME/.config/playerctl-current" 2>/dev/null)" = "pixel6" ]; then
-    if ! playerctl --player=pixel6 volume "0.05$dir" 2>/dev/null; then
-        exit 0
-    fi
-    frac="$(playerctl --player=pixel6 volume 2>/dev/null)"
+    # Not `playerctl volume 0.05+`: that reads then writes an absolute level,
+    # so quick presses over a slow WireGuard link overwrote each other.
+    # AdjustVolume is atomic and returns at once with the new level.
+    frac="$(busctl --user call org.mpris.MediaPlayer2.pixel6 /org/mpris/MediaPlayer2 \
+        local.Pixel6Bridge AdjustVolume d -- "${dir}0.05" 2>/dev/null | awk '{print $2}')"
+    case "$frac" in -*) exit 0 ;; esac
 else
     if [ "$dir" = "+" ]; then
         wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+
