@@ -8,7 +8,8 @@ ssh from where it stopped last time (a byte offset is kept in winwatch.state.jso
 and pushes them to the running search server, exactly like hostwatch.py does for the host1 NFS roots.
 
 Because the position is remembered, a gap (ssh down, host3 restarted, PC asleep) loses nothing; only a reported overflow of the
-Windows event buffer, or a missing change file, starts a full walk of the extra roots (at most once an hour).
+Windows event buffer, or a missing change file, starts a comparison with Everything's list plus a
+walk of the small profile folders (at most once an hour).
 """
 import json, os, select, shlex, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -96,12 +97,17 @@ class WinWatch(hostwatch.HostWatch):
 
     def catch_up(self, why):
         """Changes made while the PC's watcher was not running are unknown (FileSystemWatcher keeps no journal, unlike the
-        NTFS USN journal that voidtools Everything reads). Re-walk the small profile folders now (seconds) and the big
-        drives through the rate-limited full walk."""
-        log(f"{why}: catching up")
-        subprocess.Popen(["nice", "-n", "10", os.path.expanduser("~/.local/bin/catalog-wsl-walk"), "Users/"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        NTFS USN journal that voidtools Everything reads). rescan() repairs that."""
         self.rescan(why)
+
+    def rescan(self, why):
+        """The big drives are never walked: compare them with Everything's list instead (seconds). The profile folders are walked."""
+        if time.time() - self.last_rescan > 3600:
+            self.last_rescan = time.time()
+            log(f"{why}: comparing the drives with Everything")
+            subprocess.run(["systemctl", "--user", "start", "--no-block", "catalog-everything.service"])
+            subprocess.Popen(["nice", "-n", "10", os.path.expanduser("~/.local/bin/catalog-wsl-walk"), "Users/"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def session(self, first):
         p = subprocess.Popen(["ssh", "-T", HOST, "python3", "-c", REMOTE_Q, shlex.quote(self.pos["f"]), str(self.pos["o"])], stdout=subprocess.PIPE, bufsize=0)

@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily comparison of the Windows drives with voidtools Everything
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Compare the Windows drives in the file-name catalog with voidtools Everything on the PC (live changes come from catalog-win-watch)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/bin/index/catalog
+ExecStart=/usr/bin/nice -n 19 /usr/bin/ionice -c3 /usr/bin/python3 %h/bin/index/catalog/catalog.py compare-everything
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=10
+MemoryMax=3G
+TimeoutStartSec=30min

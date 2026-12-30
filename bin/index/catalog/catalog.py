@@ -4,6 +4,7 @@ the restic snapshots, deduplicated by (path, size, mtime).
 
   build-local      walk the local roots (skips mount points, excluded names)
   build-extra      walk the extra_roots (NFS shares outside $HOME)
+  compare-everything  repair the roots that voidtools Everything indexes from its list (daily, see everything_sync.py)
   build-rclone     list each rclone remote through its API (no FUSE walk)
   build-restic     ingest new restic snapshots into catalog-restic.db (see restic_store.py)
   build-btrfs      ingest new snapper snapshots into catalog-btrfs.db (see btrfs_store.py)
@@ -100,8 +101,9 @@ def sweep(db, sid):
     """After a full re-walk of a live source: drop what it no longer has (deleted files, old
     versions of changed ones), then entries nothing links to any more. One commit, so readers
     see either the old or the new state, never half."""
-    db.execute("DELETE FROM entry_sources WHERE source_id=? AND entry_id NOT IN (SELECT id FROM seen)", (sid,))
-    db.execute("DELETE FROM entries WHERE id NOT IN (SELECT entry_id FROM entry_sources)")
+    # only this source's vanished rows are looked at: checking the whole entries table read gigabytes after every root
+    gone = [r[0] for r in db.execute("SELECT entry_id FROM entry_sources WHERE source_id=? AND entry_id NOT IN (SELECT id FROM seen)", (sid,))]
+    SourceStore(db, sid).drop(gone)
     db.commit()
 
 def touch_generation():
@@ -192,7 +194,9 @@ class Writer:
 
     def flush(self):
         for path, name, size, mtime, kind in self.buf:
-            row = self.db.execute(
+            # folders have no size, and NULLs never conflict in a UNIQUE index: without this lookup every walk added all folders again
+            row = size is None and self.db.execute("SELECT id FROM entries WHERE path=? AND size IS NULL AND mtime IS ? LIMIT 1", (path, mtime)).fetchone()
+            row = row or self.db.execute(
                 "INSERT INTO entries(path,name,size,mtime,kind) VALUES(?,?,?,?,?) "
                 "ON CONFLICT(path,size,mtime) DO UPDATE SET kind=excluded.kind RETURNING id",
                 (path, name, size, mtime, kind)).fetchone()
@@ -375,8 +379,11 @@ while stack:
 def build_extra(db):
     """Index the "extra_roots": {"root": path as seen here, "ssh": host, "remote_root": same dir on that
     host}. The walk runs on the host that owns the disk and streams rows back, so this machine does
-    no tree walking over NFS. One source per root; a failed walk keeps the old rows (no sweep)."""
+    no tree walking over NFS. One source per root; a failed walk keeps the old rows (no sweep).
+    Roots with an "everything" key are never walked (see everything_sync.py)."""
     for r in C.get("extra_roots", []):
+        if r.get("everything"):
+            continue
         root, host, rroot = r["root"].rstrip("/"), r["ssh"], r["remote_root"].rstrip("/")
         sid = source_id(db, f"live:path:{root}", "live", time.strftime("%Y-%m-%dT%H:%M:%S"))
         w = Writer(db, sid)
@@ -711,6 +718,7 @@ def main():
     sub.add_parser("build-restic")
     sub.add_parser("build-btrfs")
     sub.add_parser("build-extra")
+    e = sub.add_parser("compare-everything"); e.add_argument("--dry-run", action="store_true"); e.add_argument("--force", action="store_true")
     sub.add_parser("stats")
     f = sub.add_parser("find"); f.add_argument("text"); f.add_argument("--limit", type=int, default=50)
     f.add_argument("--source"); f.add_argument("--size"); f.add_argument("--dm")
@@ -733,6 +741,9 @@ def run(a, db):
         build_local(db, json.loads(os.environ["CATALOG_LOCAL_ROOTS"]) if os.environ.get("CATALOG_LOCAL_ROOTS") else index_dirs.path_roots(C["local_roots"]))   # Settings > Indexing overrides the config list
     elif a.cmd == "build-extra":
         build_extra(db)
+    elif a.cmd == "compare-everything":
+        import everything_sync        # the Windows drives that voidtools Everything indexes: apply only the differences
+        everything_sync.run(db, a.dry_run, a.force)
     elif a.cmd == "poll-drive":
         drive_poll(db)
     elif a.cmd == "build-rclone":
