@@ -137,6 +137,9 @@ The Windows client keeps its own copy on disk (`search-win/README.md`, "Opening 
   The paths in `collections.json` are untouched and not shown there.
 
 ## Revit and DWG content indexes (separate Recoll indexes)
+**Retired 2026-12-30: Revit contents are no longer indexed or searched** (job, timer and the `fts.indexes` entry removed; it had been stopped
+by its HALT file since 20 October). File names are still found as usual. The rest of this section is kept in case it is ever wanted again.
+
 Revit (`.rvt .rfa .rte .rft`) and DWG/DXF contents live in their own Recoll indexes, `~/.cache/indexes/revit/recoll` and
 `~/.cache/indexes/dwg/recoll`, because they are large and slow to build. Both are listed in `fts.indexes` in
 `~/.config/indexes/photos.json`, so `/fts` searches them (`/fts/revit words`, `/fts/dwg words` select one).

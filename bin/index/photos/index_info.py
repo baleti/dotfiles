@@ -42,9 +42,6 @@ JOBS = [
     ("nightly-index.timer", "Content indexes of the collections", "BM25 (Recoll), ChromaDB chunks and page-CLIP of PDFs for every collection",
      "Recoll re-reads only changed files; Chroma and page-CLIP skip documents already done (changed ones are not re-embedded). Embedding runs on the GPU box; low priority, memory capped at 8 GB.",
      "nightly 02:30"),
-    ("nightly-cad-index.timer", "Revit and DWG content indexes", "BM25 over Revit (rvt rfa rte rft) and AutoCAD (dwg dxf) files, each in its own index",
-     "The file list comes from the file-name catalog and is fed to recollindex, which skips unchanged files; a file takes seconds to minutes to decode, so a first pass spans several nights.",
-     "nightly 04:30"),
 ]
 
 _cache = {}
