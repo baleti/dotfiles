@@ -7,10 +7,11 @@ a restricted key (forced command, only accepted from this machine's WireGuard ad
 "Host host1-wg"). Each change is already resolved on host1 (size, date, kind), so nothing here touches the
 NFS mount. Changes are applied to the catalog database and pushed to the running search server, like watcher.py.
 
-A reconnect after a gap, or an overflow marker, means changes may have been missed: a full `build-extra` walk
-is started (at most once an hour). The monthly catalog-extra timer does the same as a safety net.
+While host1 does not answer on its LAN address the watcher is idle: one connection test a minute, no ssh, no walk.
+A gap or an overflow marker means changes may have been missed: a full `build-extra` walk is started (at most once
+an hour), but only once host1 really sends data again. The monthly catalog-extra timer does the same as a safety net.
 """
-import json, os, select, subprocess, sys, time
+import json, os, select, socket, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import catalog
 from catalog import C
@@ -81,6 +82,16 @@ class HostWatch:
         self.db.commit()
         self.last_rescan = 0.0
         self.applied = 0
+        self.offline = self.gap = False
+        cfg = subprocess.run(["ssh", "-G", HOST], capture_output=True, text=True).stdout.splitlines()
+        self.addr = next((l.split()[1] for l in cfg if l.startswith("hostname ")), HOST)
+
+    def reachable(self):
+        try:
+            socket.create_connection((self.addr, 22), timeout=4).close()
+            return True
+        except OSError:
+            return False
 
     def route(self, rpath):
         for rroot, root, store in self.roots:
@@ -122,10 +133,16 @@ class HostWatch:
         self.applied += len(touched)
 
     def session(self, first):
-        p = subprocess.Popen(["ssh", "-T", HOST], stdout=subprocess.PIPE, bufsize=0)
-        log("connected to", HOST, "" if first else "(reconnect)")
-        if not first:
-            self.rescan("reconnected after a gap")
+        if not self.reachable():
+            if not self.offline:
+                log("host1 does not answer on the LAN: stopped until it does")
+            self.offline = self.gap = True
+            time.sleep(50)
+            return
+        self.offline = False
+        self.gap = self.gap or not first
+        p = subprocess.Popen(["ssh", "-T", "-o", "ConnectTimeout=10", HOST], stdout=subprocess.PIPE, bufsize=0)
+        log("connecting to", HOST, "" if first else "(reconnect)")
         buf, pending, last_flush, last_seen = b"", [], time.time(), time.time()
         while True:
             ready = select.select([p.stdout], [], [], 0.5)[0]
@@ -142,6 +159,9 @@ class HostWatch:
                     except ValueError:
                         continue
                     last_seen = now
+                    if self.gap and now - self.last_rescan > 3600:      # data is flowing: now the missed changes can be fetched
+                        self.gap = False
+                        self.rescan("reconnected after a gap")
                     if o.get("overflow"):
                         self.rescan("host1 reported lost events")
                     elif "op" in o:

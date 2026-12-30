@@ -79,7 +79,7 @@ The Windows client keeps its own copy on disk (`search-win/README.md`, "Opening 
   `fanwatch/stream.py` there turns events into resolved ops. `hostwatch.py` (`catalog-host1-watch.service`)
   reads them over `ssh host1-wg`: a restricted key (`restrict,from=<wg address>,command=stream.py`), bound to the
   WireGuard address (`~/.ssh/config`). Writes made through the NFS mount are seen too (nfsd operations are
-  ordinary VFS operations on host1). A reconnect after a gap or an overflow starts a full `build-extra`.
+  ordinary VFS operations on host1). While host1 does not answer on the LAN the watcher idles (one connection test a minute). After a gap or an overflow a full `build-extra` starts, once data flows again.
 - **Google Drive**: `poll-drive` (every 2 min) reads the Drive changes feed and relists only changed folders.
 - The helper keeps ONE client; a second consumer displaces the first (and both then rescan).
 - What none of this sees: files held open and still being written (updated on close), other filesystems on host3
