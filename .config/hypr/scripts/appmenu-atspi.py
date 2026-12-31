@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # mod+a "global menu": flattens the focused window's AT-SPI accessible menu tree (or the menu the app serves on its own
-# socket, see provider_request) into rows for the Quickshell picker (~/.config/quickshell/appmenu/, same query DSL as
+# socket, see provider_request, or the one appmenu-daemon serves for it: Rhino, Revit, ~/.config/appmenu/) into rows for the Quickshell picker (~/.config/quickshell/appmenu/, same query DSL as
 # mod+v, ~/.config/docs/query-dsl.md), and activates whatever is chosen there.
 #
 #   appmenu-atspi.py pick              (mod+a) collect the focused window's menu, stash it, open/close the picker
@@ -17,6 +17,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 import gi
@@ -175,7 +176,23 @@ def provider_request(pid, req, timeout=1.5):
     ScreenReaderEnabled, which at-spi2-core 2.62 no longer has, so egui apps never register) can serve their menu on a
     unix socket named after their process id: $XDG_RUNTIME_DIR/appmenu/<pid>.sock, one JSON line per request:
     {"cmd":"menu"} -> {"title","items":[{"id","label","checked","path"?,"shortcut"?}]} and {"cmd":"activate","id":..} -> {"ok":true}."""
-    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "appmenu", f"{pid}.sock")
+    return socket_request(f"{pid}.sock", req, timeout)
+
+
+def daemon_request(pid, req, timeout=60):
+    """~/.config/appmenu/appmenu-daemon.py: menus of programs that can serve neither AT-SPI nor their own socket."""
+    win = {"pid": pid, "class": "", "title": ""}
+    try:
+        clients = json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True).stdout)
+        c = min((c for c in clients if c.get("pid") == pid), key=lambda c: c.get("focusHistoryID", 0), default={})
+        win.update({"class": c.get("class", ""), "title": c.get("title", "")})
+    except (OSError, ValueError):
+        pass
+    return socket_request("daemon.sock", {**req, "win": win}, timeout)
+
+
+def socket_request(name, req, timeout):
+    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "appmenu", name)
     if not os.path.exists(path):
         return None
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -260,9 +277,23 @@ def collect_atspi(pid, title):
 
 
 def collect_provider(pid):
-    menu = provider_request(pid, {"cmd": "menu"})
+    """-> (entries or None, note). None = nobody serves this window; a note with no entries = its provider failed."""
+    request = provider_request
+    menu = request(pid, {"cmd": "menu"})
     if not menu or not menu.get("items"):
-        return None
+        request = daemon_request
+        # the first menu of a remote Revit takes a few seconds: say so instead of looking dead
+        slow = threading.Timer(0.8, notify, ["Reading the menu..."])
+        slow.daemon = True
+        slow.start()
+        try:
+            menu = request(pid, {"cmd": "menu"})
+        finally:
+            slow.cancel()
+        if menu and menu.get("error"):
+            return [], menu["error"]
+    if not menu or not menu.get("items"):
+        return None, ""
     title = menu.get("title") or "Menu"
     entries = []
     for item in menu["items"]:
@@ -272,16 +303,16 @@ def collect_provider(pid):
         parts = item.get("path") or [title, item["label"]]
         entries.append({"parts": parts, "path": " › ".join(parts), "app": title, "shortcut": item.get("shortcut") or "",
                         "state": "checked" if c else ("unchecked" if c is False else ""), "src": "provider",
-                        "provider_id": item["id"]})
+                        "provider_id": item["id"], "request": request})
     unique_ids(entries)
-    return entries
+    return entries, ""
 
 
 def collect(pid, title):
-    """-> (entries, atspi_objs, note); the app's own menu socket wins over AT-SPI."""
-    prov = collect_provider(pid)
+    """-> (entries, atspi_objs, note); the app's own menu socket wins over appmenu-daemon, which wins over AT-SPI."""
+    prov, note = collect_provider(pid)
     if prov is not None:
-        return prov, {}, ""
+        return prov, {}, note
     return collect_atspi(pid, title)
 
 
@@ -340,7 +371,9 @@ def cmd_activate(pid, item_id):
         if e["id"] != item_id:
             continue
         if e["src"] == "provider":
-            provider_request(pid, {"cmd": "activate", "id": e["provider_id"]})
+            resp = e["request"](pid, {"cmd": "activate", "id": e["provider_id"]})
+            if resp and resp.get("error"):
+                notify(f"{e['path']}: {resp['error']}")
         else:
             obj, idx = objs[item_id]
             Atspi.Action.do_action(obj, idx)

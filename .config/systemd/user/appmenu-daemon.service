@@ -1,0 +1,10 @@
+[Unit]
+Description=Menus of Rhino, Revit and other programs for the mod+a global menu (sleeps until mod+a)
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.config/appmenu/appmenu-daemon.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

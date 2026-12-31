@@ -1,0 +1,6 @@
+{
+  "revit": [
+    {"class": "freerdp", "title": "^RDP: my office PC$", "target": "office"},
+    {"class": "freerdp", "title": "^Revit VM (\\w+) CID (\\d+)$", "target": "\\1-vm\\2"}
+  ]
+}
