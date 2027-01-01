@@ -419,13 +419,13 @@ Rectangle {
         searchInput.forceActiveFocus();
     }
     readonly property var searchTypeNames: [
-        "title", "pid", "status", "tokens", "msgs", "age", "path", "account", "host",
+        "title", "model", "pid", "status", "tokens", "msgs", "age", "path", "account", "host",
         "tmux-session", "tmux-window", "tmux-pane",
         "hypr-workspace", "hypr-monitor", "hypr-window", "uuid", "tags",
     ]
     // Columns the table can show, in layout order; every one but `uuid` is shown by default. /ft /at /rt change
     // the shown set (query-dsl.md "/filter-type"): `uuid` (the session id) appears only through /at.
-    readonly property var columnTypes: ["account", "host", "status", "title", "msgs", "tokens", "age",
+    readonly property var columnTypes: ["account", "host", "status", "title", "model", "msgs", "tokens", "age",
         "tmux-session", "tmux-window", "tmux-pane", "hypr-workspace", "pid", "tags", "path", "uuid"]
     function shownTypesFor(cols) {
         let c = root.columnTypes.filter(t => t !== "uuid");
@@ -676,6 +676,7 @@ Rectangle {
     function _searchFieldVals(row, field, account) {
         switch (field) {
         case "title": return [row.title || ""];
+        case "model": return [root.modelLabel(row.model), row.model || ""];
         case "pid": return [String(row.pid)];
         case "status": return [row.archived ? "archive" : (row.tmuxRow ? "tmux" : (row.status || ""))];
         case "tokens": return [row.context_tokens !== null && row.context_tokens !== undefined ? String(row.context_tokens) : ""];
@@ -998,6 +999,7 @@ Rectangle {
     // variable column view, so those verbs are inert here too.
     readonly property var searchTypeDescs: ({
         "title": "process/tmux pane title",
+        "model": "model of the last reply, e.g. opus 5.6",
         "pid": "process id",
         "status": "busy / wait / idle",
         "tokens": "context tokens used",
@@ -1427,7 +1429,7 @@ Rectangle {
         const keys = QueryDsl.resolveSortKeys(s.fields, root.searchTypeNames);
         return keys !== null ? { keys, asc: s.dir !== "desc" } : null;
     }
-    readonly property var _colField: ({ acct: "account", host: "host", status: "status", title: "title", tokens: "tokens", path: "path", pid: "pid",
+    readonly property var _colField: ({ acct: "account", host: "host", status: "status", title: "title", model: "model", tokens: "tokens", path: "path", pid: "pid",
         tmuxSession: "tmux-session", tmuxWindow: "tmux-window", tmuxPane: "tmux-pane", hyprWorkspace: "hypr-workspace" })
     // 0 = not a sort key, 1 = primary, 2 = secondary
     function sortRole(col) {
@@ -1454,6 +1456,7 @@ Rectangle {
         case "host": return (a.host || "host3").localeCompare(b.host || "host3");
         case "status": return (a.status || "").localeCompare(b.status || "");
         case "title": return (a.title || "").localeCompare(b.title || "");
+        case "model": return root.modelLabel(a.model).localeCompare(root.modelLabel(b.model));
         case "pid": return (a.pid || 0) - (b.pid || 0);
         case "tokens": return (a.context_tokens ?? -1) - (b.context_tokens ?? -1);
         case "path": return root.shortCwd(a.cwd).localeCompare(root.shortCwd(b.cwd));
@@ -1547,6 +1550,7 @@ Rectangle {
     // (path) soaks up genuine leftover space instead of stretching a
     // specific column into it.
     property real colTitleW: root.titleFitW   // not via colDefaults: that would loop (titleFitW <- fixedOtherW <- colDefaults)
+    property real colModelW: root.modelNaturalW   // model of the last reply, as wide as its widest value
     property real colPidW: colDefaults.pid
     property real colTagsW: root.tagsNaturalW   // user tags, comma separated (a default column), as wide as its widest value
     property real colUuidW: 290   // session id, 36 chars; shown only via /at uuid
@@ -1622,6 +1626,7 @@ Rectangle {
         root.colPidW = root.colDefaults.pid;
         root.colPathW = Qt.binding(() => root.pathNaturalW);
         root.colTagsW = Qt.binding(() => root.tagsNaturalW);
+        root.colModelW = Qt.binding(() => root.modelNaturalW);
     }
 
     // ---- dynamic panel width: shrink-to-fit between a min and a max ----
@@ -1650,7 +1655,7 @@ Rectangle {
     // Only the columns currently shown count (/rt hides, /at adds - the panel resizes with them, see colOn).
     function _cw(type, w) { return root.colOn(type) ? w + root.handleW : 0; }
     readonly property real fixedOtherW: root._cw("account", root.colAcctW) + root._cw("host", root.colHostW) + root._cw("status", root.colStatusW)
-        + root._cw("msgs", root.colMsgsW) + root._cw("tokens", root.colTokensW)   // msgs was missing here, clipping the path column by its width
+        + root._cw("model", root.colModelW) + root._cw("msgs", root.colMsgsW) + root._cw("tokens", root.colTokensW)   // msgs was missing here, clipping the path column by its width
         + root._cw("age", root.colLastW)
         + (root.tmuxAnyOn ? root._cw("tmux-session", root.colTmuxSessionW) + root._cw("tmux-window", root.colTmuxWindowW) + root._cw("tmux-pane", root.colTmuxPaneW) : 0)
         + root._cw("hypr-workspace", root.colHyprWorkspaceW) + root._cw("pid", root.colPidW)
@@ -1731,6 +1736,15 @@ Rectangle {
         pathFontMetrics.advanceWidth(qsTr("tags")),
         root._maxTextWidth(pathFontMetrics, root.allProcs.map(r => root.tagsOf(r)))
     ) + 6)
+    // "claude-opus-5-6" -> "opus 5.6"; a trailing -YYYYMMDD and a [1m] suffix are dropped
+    function modelLabel(id) {
+        return (id || "").replace(/^claude-/, "").replace(/\[.*\]$/, "").replace(/-\d{8}$/, "")
+            .replace(/-(?=\d)/, " ").replace(/(\d)-(?=\d)/g, "$1.");
+    }
+    readonly property real modelNaturalW: Math.max(
+        pathFontMetrics.advanceWidth(qsTr("model") + " ▲"),
+        root._maxTextWidth(pathFontMetrics, root.allProcs.map(r => root.modelLabel(r.model)))
+    ) + 6
     readonly property real statusNaturalW: Math.max(
         pathFontMetrics.advanceWidth(qsTr("status") + " ▲"),
         root._maxTextWidth(valueFontMetrics, root.allProcs.map(r => root.rowStatusLabel(r)))
@@ -2802,6 +2816,8 @@ Rectangle {
                 Item { visible: (!root.archiveMode) && root.colOn("status"); Layout.preferredWidth: root.handleW }
                 Item { visible: root.colOn("title"); Layout.preferredWidth: root.colTitleW }
                 Item { visible: root.colOn("title"); Layout.preferredWidth: root.handleW }
+                Item { visible: (!root.archiveMode) && root.colOn("model"); Layout.preferredWidth: root.colModelW }
+                Item { visible: (!root.archiveMode) && root.colOn("model"); Layout.preferredWidth: root.handleW }
                 Item { visible: root.colOn("msgs"); Layout.preferredWidth: root.colMsgsW }
                 Item { visible: root.colOn("msgs"); Layout.preferredWidth: root.handleW }
                 Item { visible: root.colOn("tokens"); Layout.preferredWidth: root.colTokensW }
@@ -2929,6 +2945,26 @@ Rectangle {
                     targetWidth: root.colTitleW
                     visible: root.colOn("title")
                     onWidthChangeRequested: w => root.colTitleW = w
+                }
+                Text {
+                    text: qsTr("model") + root.sortArrow("model")
+                    color: root.sortColor("model")
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize - 3
+                    Layout.preferredWidth: root.colModelW
+                    visible: (!root.archiveMode) && root.colOn("model")
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.toggleSort("model")
+                    }
+                }
+                ColumnResizeHandle {
+                    Layout.preferredWidth: root.handleW
+                    visible: (!root.archiveMode) && root.colOn("model")
+                    Layout.fillHeight: true
+                    targetWidth: root.colModelW
+                    onWidthChangeRequested: w => root.colModelW = w
                 }
                 Text {
                     id: msgsHeader
@@ -3376,6 +3412,16 @@ Rectangle {
                             visible: root.colOn("title")
                         }
                         Item { visible: root.colOn("title"); Layout.preferredWidth: root.handleW }
+                        Text {
+                            text: root.modelLabel(modelData.model)
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSize - 3
+                            elide: Text.ElideRight
+                            Layout.preferredWidth: root.colModelW
+                            visible: (!root.archiveMode) && root.colOn("model")
+                        }
+                        Item { visible: (!root.archiveMode) && root.colOn("model"); Layout.preferredWidth: root.handleW }
                         Text {
                             text: String(modelData.msgs || "")
                             color: Theme.muted

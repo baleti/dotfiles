@@ -395,14 +395,15 @@ def cwd_to_slug(cwd: str) -> str:
 
 
 def context_tokens_for(transcript_path: Path):
-    """(context_tokens, last_output_tokens) from the last assistant
-    message's usage in transcript_path, or (None, None). context_tokens is
+    """(context_tokens, last_output_tokens, model id) from the last real
+    assistant message in transcript_path, or all None ("<synthetic>"
+    messages, e.g. API errors, have no model or usage). context_tokens is
     input + cache_creation + cache_read -- roughly how full that session's
     context window currently is, not a lifetime running total."""
     try:
         size = transcript_path.stat().st_size
     except OSError:
-        return None, None
+        return None, None, None
 
     for window in TOKEN_SEARCH_WINDOWS:
         take = size if window is None else min(window, size)
@@ -411,7 +412,7 @@ def context_tokens_for(transcript_path: Path):
                 fh.seek(size - take)
                 data = fh.read().decode("utf-8", errors="ignore")
         except OSError:
-            return None, None
+            return None, None, None
 
         for line in reversed(data.split("\n")):
             line = line.strip()
@@ -423,18 +424,19 @@ def context_tokens_for(transcript_path: Path):
                 continue
             if rec.get("type") != "assistant":
                 continue
-            usage = (rec.get("message") or {}).get("usage")
-            if usage:
+            msg = rec.get("message") or {}
+            usage = msg.get("usage")
+            if usage and msg.get("model") != "<synthetic>":
                 ctx = (
                     (usage.get("input_tokens") or 0)
                     + (usage.get("cache_creation_input_tokens") or 0)
                     + (usage.get("cache_read_input_tokens") or 0)
                 )
-                return ctx, usage.get("output_tokens")
+                return ctx, usage.get("output_tokens"), msg.get("model")
 
         if take >= size:
             break
-    return None, None
+    return None, None, None
 
 
 def last_message_ts_ms(transcript_path: Path):
@@ -880,11 +882,11 @@ def list_sessions(base: Path, tty_panes: dict, procs: dict, hypr_by_session: dic
 
         session_id = data.get("sessionId")
         cwd = data.get("cwd") or ""
-        context_tokens = last_output_tokens = None
+        context_tokens = last_output_tokens = model = None
         transcript_ts = None
         if session_id and cwd:
             transcript = base / "projects" / cwd_to_slug(cwd) / f"{session_id}.jsonl"
-            context_tokens, last_output_tokens = context_tokens_for(transcript)
+            context_tokens, last_output_tokens, model = context_tokens_for(transcript)
             transcript_ts = last_message_ts_ms(transcript)
 
         # Live tty match (see _tmux_panes_by_tty's own comment for why this
@@ -949,6 +951,7 @@ def list_sessions(base: Path, tty_panes: dict, procs: dict, hypr_by_session: dic
             "updated_at_ms": transcript_ts or data.get("updatedAt"),
             "context_tokens": context_tokens,
             "last_output_tokens": last_output_tokens,
+            "model": model,
             "hypr_address": hypr["address"] if hypr else None,
             "hypr_class": hypr["class"] if hypr else None,
             "hypr_title": hypr["title"] if hypr else None,

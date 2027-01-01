@@ -140,7 +140,7 @@ tiers/backoff above (and keeps updating even mid-backoff).
 - **Each process is one line**, columns in this order: status
   (`idle`/`wait`/`busy`, abbreviated — `waiting` alone was wide enough to
   run into the next column with no gap, a real bug the first version had),
-  title, context tokens, last-active time, **tmux** (a 3-column group —
+  title, model (of the last reply, `opus 5.6`), context tokens, last-active time, **tmux** (a 3-column group —
   see below), pid, path (cwd, `~`-shortened). Two header rows sit above
   each account's list instead of repeating column words on every row (same
   fixed column widths as the data rows, shared via `root.col*W`): a
