@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # WhatsApp Web as a Brave app window, isolated in firejail with its own profile.
-# WA_DEBUG=1 also opens a loopback-only CDP port (random; see DevToolsActivePort).
+# Opens a loopback-only CDP port by default, so agents can drive it without a restart
+# (random port; see DevToolsActivePort). WA_DEBUG=0 starts it without the port.
 d="$HOME/.brave-whatsapp"
+debug=--remote-debugging-port=0
+[ "${WA_DEBUG:-1}" = 0 ] && debug=
 exec firejail --whitelist="$d" brave --user-data-dir="$d" \
-    --ozone-platform=wayland ${WA_DEBUG:+--remote-debugging-port=0} \
+    --ozone-platform=wayland $debug \
     --app=https://web.whatsapp.com/
