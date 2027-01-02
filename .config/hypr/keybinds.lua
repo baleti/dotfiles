@@ -405,8 +405,8 @@ hl.bind(mainMod .. " + CTRL + b",   hl.dsp.exec_cmd("~/.config/hypr/scripts/head
 -- music
 hl.bind("ALT + CTRL + m", hl.dsp.exec_cmd("alacritty -e ncmpcpp"), { description = "Open ncmpcpp" })
 hl.bind(mainMod .. " + CTRL + SHIFT + p", hl.dsp.exec_cmd("playerctl --player=$(cat ~/.config/playerctl-current) play-pause"), { repeating = true, description = "Media: play / pause (current player)" })
-hl.bind(mainMod .. " + CTRL + x", hl.dsp.exec_cmd("playerctl --player=$(cat ~/.config/playerctl-current) next"), { repeating = true, description = "Media: next track (current player)" })
-hl.bind(mainMod .. " + CTRL + z", hl.dsp.exec_cmd("playerctl --player=$(cat ~/.config/playerctl-current) previous"), { repeating = true, description = "Media: previous track (current player)" })
+hl.bind(mainMod .. " + CTRL + x", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-track.sh next"), { repeating = true, description = "Media: next track (whatever is playing)" })
+hl.bind(mainMod .. " + CTRL + z", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-track.sh previous"), { repeating = true, description = "Media: previous track (whatever is playing)" })
 -- restored from the old KDE setup (net.local.playerctl-2/5.desktop, kglobalshortcutsrc: Meta+Ctrl+Shift+Z/X).
 -- ~/.config/hypr/scripts/playerctl-seek.sh keeps the original Exec='s pause+play "kick" after
 -- seeking, but only resumes play if the player was actually playing before the seek.
@@ -419,9 +419,8 @@ hl.bind(mainMod .. " + CTRL + SHIFT + x", hl.dsp.exec_cmd("~/.config/hypr/script
 -- same feel as the bar's own panels / the clipboard picker -- so no
 -- `repeating` (it's a one-shot toggle now, not a held dialog).
 hl.bind("ALT + CTRL + SHIFT + m", hl.dsp.exec_cmd("qs ipc call mprisPicker toggle"), { description = "MPRIS player picker" })
--- ~/.config/hypr/scripts/playerctl-volume.sh: local sink, unless
--- playerctl-current is pixel6, in which case its MPRIS Volume (-> phone
--- STREAM_MUSIC) instead. See pixel6-mpris-bridge.py for the MPRIS side.
+-- ~/.config/hypr/scripts/playerctl-volume.sh: whichever of host3 / the phone
+-- is playing, else the picked player. See pixel6-mpris-bridge.py for the phone.
 hl.bind(mainMod .. " + F11", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-volume.sh -"), { repeating = true, description = "Player / phone volume down" })
 hl.bind(mainMod .. " + F12", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-volume.sh +"), { repeating = true, description = "Player / phone volume up" })
 
