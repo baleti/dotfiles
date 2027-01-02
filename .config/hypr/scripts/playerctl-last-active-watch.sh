@@ -7,6 +7,14 @@ set -uo pipefail
 last_file="${XDG_RUNTIME_DIR:-/tmp}/playerctl-last-active"
 declare -A seen=()
 
+# --follow prints only one player at startup, so read every state first; else
+# the pause of a player that was already playing goes unnoticed.
+while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    seen[$p]="$(playerctl -p "$p" status 2>/dev/null)"
+    [ "${seen[$p]}" = Playing ] && printf '%s\n' "$p" >"$last_file"
+done < <(playerctl -l 2>/dev/null)
+
 while read -r player status; do
     [ -n "$player" ] && [ -n "$status" ] || continue
     prev="${seen[$player]:-}"

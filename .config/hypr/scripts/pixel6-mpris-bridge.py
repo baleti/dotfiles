@@ -37,6 +37,7 @@ COMPANION_BASE = os.environ.get("PIXEL6_BRIDGE_URL", "http://10.10.0.5:8788")
 POLL_INTERVAL_S = 4
 HTTP_TIMEOUT_S = 3
 VOLUME_ATTEMPTS = 3
+STATE_SETTLE_S = 2.5  # the phone reports the old play state for ~1s after a command
 VOLUME_BASE_MAX_AGE_S = 60  # oldest known level a relative step may build on
 
 # Android package -> friendly name, for the Identity property (shown by the
@@ -124,6 +125,7 @@ class Pixel6Player(dbus.service.Object):
         # Bumped by every local (optimistic) change; a /status reply requested
         # before the latest bump is stale and gets dropped.
         self._gen = 0
+        self._state_mono = None  # when we last sent play/pause, see _state_settling
         self._polling = False
         # Last known/requested level and when, surviving a missed poll.
         self._volume = None
@@ -280,6 +282,14 @@ class Pixel6Player(dbus.service.Object):
         # Decide from the phone's real state, not the cache (up to 4s stale, or
         # None/"Stopped" after a timeout - which used to turn a pause press
         # into a dropped "play"). If it can't be read, say so instead of guessing.
+        # Right after our own play/pause the phone still reports the old state,
+        # so a quick second press would repeat the command: trust ours then.
+        if self._state_settling() and self._status is not None:
+            if self._status.get("state") in ("playing", "buffering"):
+                self.Pause()
+            else:
+                self.Play()
+            return
         status = fetch_status() or fetch_status()
         if status is None:
             self._notify_text("Pixel 6 unreachable", "play/pause not sent")
@@ -296,12 +306,17 @@ class Pixel6Player(dbus.service.Object):
         command("pause")
         self._optimistic_state("paused")
 
+    def _state_settling(self):
+        return (self._state_mono is not None
+                and time.monotonic() - self._state_mono < STATE_SETTLE_S)
+
     def _optimistic_state(self, state):
         # Cheap, no extra network call: flip the cached playback state so a
         # rapid double-tap of play/pause (or the widget reading Position
         # right after) sees the right thing immediately, same spirit as
         # _seek_to_ms/_set_volume. poll_tick corrects it for real shortly.
         self._gen += 1
+        self._state_mono = time.monotonic()
         if self._status is not None:
             self._status = dict(self._status, state=state)
             self._status_mono = time.monotonic()
@@ -530,7 +545,10 @@ class Pixel6Player(dbus.service.Object):
         with self._volume_cond:
             volume_pending = self._volume_busy or self._volume_target is not None
         # Asked before the latest keypress: would undo it. The next poll settles it.
-        if gen == self._gen and not volume_pending:
+        # Likewise a reply that still has the play state from before our command.
+        stale_state = (self._state_settling() and status is not None and self._status is not None
+                       and status.get("state") != self._status.get("state"))
+        if gen == self._gen and not volume_pending and not stale_state:
             self._apply_status(status, art or b"")
         return False
 
