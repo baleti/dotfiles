@@ -1,0 +1,11 @@
+[Unit]
+Description=Remember the last active media player (for mod+ctrl+shift+p resume)
+
+[Service]
+Type=simple
+ExecStart=%h/.config/hypr/scripts/playerctl-last-active-watch.sh
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

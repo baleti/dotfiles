@@ -404,7 +404,7 @@ hl.bind(mainMod .. " + CTRL + b",   hl.dsp.exec_cmd("~/.config/hypr/scripts/head
 
 -- music
 hl.bind("ALT + CTRL + m", hl.dsp.exec_cmd("alacritty -e ncmpcpp"), { description = "Open ncmpcpp" })
-hl.bind(mainMod .. " + CTRL + SHIFT + p", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-active.sh play-pause"), { repeating = true, description = "Media: play / pause (whatever is playing)" })
+hl.bind(mainMod .. " + CTRL + SHIFT + p", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-active.sh play-pause"), { description = "Media: play / pause (whatever is playing)" })
 hl.bind(mainMod .. " + CTRL + x", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-active.sh next"), { repeating = true, description = "Media: next track (whatever is playing)" })
 hl.bind(mainMod .. " + CTRL + z", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-active.sh previous"), { repeating = true, description = "Media: previous track (whatever is playing)" })
 -- restored from the old KDE setup (net.local.playerctl-2/5.desktop, kglobalshortcutsrc: Meta+Ctrl+Shift+Z/X).

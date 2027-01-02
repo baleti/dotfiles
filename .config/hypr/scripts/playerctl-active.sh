@@ -5,8 +5,8 @@
 # Target, first match wins:
 #   1. the picked player (~/.config/playerctl-current), if playing
 #   2. any other playing player
-#   3. nothing playing: the last player used here, so play-pause resumes what
-#      it just paused - unless the picker was used since
+#   3. nothing playing: the last player to play, however it was paused (kept by
+#      playerctl-last-active-watch.sh) - unless the picker was used since
 #   4. the picked player
 set -uo pipefail
 
