@@ -10,22 +10,19 @@
 # see VolumeOsd.qml's history. Now the OSD picks its own monitor the same
 # way notifications do, so this script no longer needs to.
 #
-# Routes to the "current" player's MPRIS Volume property
-# (~/.config/playerctl-current) when it's pixel6 - the one MPRIS player here
-# that isn't already local pipewire output, since its Volume proxies to the
-# phone's own STREAM_MUSIC (see pixel6-mpris-bridge.py's _set_volume() and
-# Set()). Every other case adjusts the local sink directly.
+# The phone's level goes through pixel6-mpris-bridge.py (STREAM_MUSIC on the
+# phone); host3's is the default sink. See below for which one is adjusted.
 set -uo pipefail
 
 dir="${1:?usage: playerctl-volume.sh +|-}"
 muted=false
 
-# Multipoint headphones hold host3 and the phone at once, so "pixel6 is
-# selected" does not mean the phone is what you hear: with host3 streaming to
-# the same headset, a phone-only step is silent. So when pixel6 is selected:
-#   host3 not streaming to Bluetooth -> phone
-#   host3 streaming, phone not playing -> host3
-#   both streaming -> both (neither side can tell which one the headset plays)
+# Volume follows what is actually playing, not the picked player. Multipoint
+# headphones hold host3 and the phone at once:
+#   host3 streaming to Bluetooth, phone not playing -> host3
+#   phone playing, host3 silent                     -> phone
+#   both                -> both (neither side can tell which one the headset plays)
+#   neither, or host3 playing on a non-Bluetooth sink -> the picked player
 local_volume() {
     if [ "$dir" = "+" ]; then
         wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+
@@ -34,26 +31,27 @@ local_volume() {
     fi
 }
 
-# True while this host is sending audio to a Bluetooth default sink.
-local_bt_streaming() {
-    local sink
-    sink="$(pactl get-default-sink 2>/dev/null)"
-    case "$sink" in bluez_output.*) ;; *) return 1 ;; esac
-    LC_ALL=C pactl list short sinks 2>/dev/null |
-        awk -F'\t' -v s="$sink" '$2 == s && $NF == "RUNNING" { f = 1 } END { exit !f }'
-}
+sink="$(pactl get-default-sink 2>/dev/null)"
+host_streaming=false
+LC_ALL=C pactl list short sinks 2>/dev/null |
+    awk -F'\t' -v s="$sink" '$2 == s && $NF == "RUNNING" { f = 1 } END { exit !f }' &&
+    host_streaming=true
+# Cached by the bridge (<= 4s old), so no round trip to the phone.
+phone_playing=false
+[ "$(playerctl -p pixel6 status 2>/dev/null)" = "Playing" ] && phone_playing=true
 
 to_phone=false
-to_local=true
-if [ "$(cat "$HOME/.config/playerctl-current" 2>/dev/null)" = "pixel6" ]; then
-    to_phone=true
-    to_local=false
-    if local_bt_streaming; then
-        to_local=true
-        # Cached by the bridge (<= 4s old), so no round trip to the phone.
-        [ "$(playerctl -p pixel6 status 2>/dev/null)" = "Playing" ] || to_phone=false
-    fi
-fi
+to_local=false
+case "$host_streaming,$phone_playing,$sink" in
+    true,true,bluez_output.*) to_phone=true; to_local=true ;;
+    true,false,bluez_output.*) to_local=true ;;
+    false,true,*) to_phone=true ;;
+    *) if [ "$(cat "$HOME/.config/playerctl-current" 2>/dev/null)" = "pixel6" ]; then
+           to_phone=true
+       else
+           to_local=true
+       fi ;;
+esac
 
 $to_local && local_volume
 
