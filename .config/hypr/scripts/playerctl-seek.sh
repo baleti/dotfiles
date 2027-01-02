@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Seeks the "current" player (~/.config/playerctl-current) 5s.
+# Seeks whichever player is playing (see playerctl-active.sh) 5s.
 #
 # No pause+play "kick" here, unlike the old KDE net.local.playerctl-2/5.desktop
 # Exec= lines this was restored from. Confirmed unnecessary AND actively
@@ -16,7 +16,4 @@
 set -uo pipefail
 
 dir="${1:?usage: playerctl-seek.sh +|-}"
-player="$(cat "$HOME/.config/playerctl-current" 2>/dev/null)"
-[ -z "$player" ] && exit 0
-
-playerctl --player="$player" position "5$dir" 2>/dev/null
+exec "$(dirname "$0")/playerctl-active.sh" position "5$dir" 2>/dev/null

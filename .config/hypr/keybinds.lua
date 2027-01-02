@@ -404,14 +404,14 @@ hl.bind(mainMod .. " + CTRL + b",   hl.dsp.exec_cmd("~/.config/hypr/scripts/head
 
 -- music
 hl.bind("ALT + CTRL + m", hl.dsp.exec_cmd("alacritty -e ncmpcpp"), { description = "Open ncmpcpp" })
-hl.bind(mainMod .. " + CTRL + SHIFT + p", hl.dsp.exec_cmd("playerctl --player=$(cat ~/.config/playerctl-current) play-pause"), { repeating = true, description = "Media: play / pause (current player)" })
-hl.bind(mainMod .. " + CTRL + x", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-track.sh next"), { repeating = true, description = "Media: next track (whatever is playing)" })
-hl.bind(mainMod .. " + CTRL + z", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-track.sh previous"), { repeating = true, description = "Media: previous track (whatever is playing)" })
+hl.bind(mainMod .. " + CTRL + SHIFT + p", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-active.sh play-pause"), { repeating = true, description = "Media: play / pause (whatever is playing)" })
+hl.bind(mainMod .. " + CTRL + x", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-active.sh next"), { repeating = true, description = "Media: next track (whatever is playing)" })
+hl.bind(mainMod .. " + CTRL + z", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-active.sh previous"), { repeating = true, description = "Media: previous track (whatever is playing)" })
 -- restored from the old KDE setup (net.local.playerctl-2/5.desktop, kglobalshortcutsrc: Meta+Ctrl+Shift+Z/X).
 -- ~/.config/hypr/scripts/playerctl-seek.sh keeps the original Exec='s pause+play "kick" after
 -- seeking, but only resumes play if the player was actually playing before the seek.
-hl.bind(mainMod .. " + CTRL + SHIFT + z", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-seek.sh -"), { repeating = true, description = "Media: seek back (current player)" })
-hl.bind(mainMod .. " + CTRL + SHIFT + x", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-seek.sh +"), { repeating = true, description = "Media: seek forward (current player)" })
+hl.bind(mainMod .. " + CTRL + SHIFT + z", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-seek.sh -"), { repeating = true, description = "Media: seek back (whatever is playing)" })
+hl.bind(mainMod .. " + CTRL + SHIFT + x", hl.dsp.exec_cmd("~/.config/hypr/scripts/playerctl-seek.sh +"), { repeating = true, description = "Media: seek forward (whatever is playing)" })
 -- Player picker: reimplemented as a themed quickshell overlay
 -- (quickshell/bar/MprisPicker.qml), driven by the single top-level
 -- `mprisPicker` IpcHandler in shell.qml. Still writes the same bare player
